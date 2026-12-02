@@ -30,8 +30,9 @@ test("the tool accepts the option values the settings offer", () => {
 	for (const v of ["auto", "on", "off", "obsidian", "plain"]) assert.match(help, new RegExp(v));
 });
 
-test("the tool takes several PDFs", () => {
-	assert.match(help, /pdf \[pdf \.\.\.\]/);
+test("the tool takes several PDFs or e-books", () => {
+	assert.match(help, /file \[file \.\.\.\]/);
+	assert.match(help, /\.epub/);
 });
 
 test("setup, check and serve are subcommands that print their own help", () => {

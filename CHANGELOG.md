@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- **E-books:** `pdf2md book.epub` converts EPUB with Pandoc (no model, no GPU); MOBI, AZW3, AZW and FB2 go through Calibre's `ebook-convert` first. Chapter notes follow the book's table of contents (half-title and Part wrappers expanded, boilerplate grouped as front matter, notes/index/appendices as back matter, numbered chapters keep their numbers); MathML becomes LaTeX (the author's TeX annotation first); links between the book's files, endnotes and back-links become links between notes; in-document footnotes become Markdown footnotes; figures go to `assets/`. DRM-protected books are refused. Same output layout, flavours, callouts, cross-references, backup and never-overwrite rules as PDFs.
+- `pdf2md check` lists Pandoc and Calibre (optional). New optional extra `pdf2md-local[ebook]` bundles Pandoc.
+- Plugin: **Convert to Markdown** on EPUB, MOBI, AZW3 and FB2 files, folders and multi-selections; e-books skip the model check, time estimate and chapter picker, and only need Pandoc (and Calibre for Kindle formats).
+
 ## 0.7.2
 
 **Fixes**

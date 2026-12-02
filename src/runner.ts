@@ -199,6 +199,32 @@ export function needsConfirmation(e: Estimate, thresholdMinutes: number): boolea
 }
 
 /** What to tell the user when the setup is incomplete, or null if a conversion can start. */
+/** E-book extensions the tool converts: EPUB with Pandoc; the others through Calibre's ebook-convert first. */
+export const EBOOK_EXTENSIONS = ["epub", "mobi", "azw", "azw3", "fb2", "fbz", "prc"];
+const CALIBRE_EXTENSIONS = EBOOK_EXTENSIONS.filter((e) => e !== "epub");
+
+export function isEbookExtension(ext: string): boolean {
+	return EBOOK_EXTENSIONS.includes(ext.toLowerCase());
+}
+
+/**
+ * What stops these e-books from converting, from `pdf2md check --json`: Pandoc for all of them, Calibre for MOBI,
+ * AZW3 and FB2. E-books need no model, worker or server. null = ready.
+ */
+export function ebookProblem(c: { checks: SetupCheck[] }, extensions: string[]): string | null {
+	const exts = extensions.map((e) => e.toLowerCase()).filter(isEbookExtension);
+	if (!exts.length) return null;
+	const byId = (id: string) => c.checks.find((x) => x.id === id);
+	const pandoc = byId("pandoc");
+	if (!pandoc) return "the installed pdf2md is too old to convert e-books. Update it (see \"Check the pdf2md setup\").";
+	if (!pandoc.ok) return `converting e-books needs Pandoc. In a terminal: ${pandoc.fix}`;
+	const calibre = byId("ebook-convert");
+	if (exts.some((e) => CALIBRE_EXTENSIONS.includes(e)) && calibre && !calibre.ok) {
+		return `MOBI, AZW3 and FB2 books need Calibre's ebook-convert: ${calibre.fix}`;
+	}
+	return null;
+}
+
 export function setupProblem(c: { ready: boolean; checks: SetupCheck[]; version?: string }, hasServeCommand: boolean): string | null {
 	const missing = c.checks.filter((x) => x.required && !x.ok);
 	if (missing.length) return `${missing[0].detail} is missing. In a terminal run: ${missing[0].fix}`;

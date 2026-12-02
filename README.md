@@ -6,8 +6,8 @@
 
 ![pdf2md-local: a maths PDF converted to linked Markdown notes](docs/images/hero.gif)
 
-Convert maths and science PDFs to Markdown **on your own machine**: LaTeX equations, figures, tables, headings, and
-whole books split into linked chapter notes. Use it as a **command-line tool** (plain Markdown, works anywhere) or as an
+Convert maths and science PDFs and **e-books (EPUB, MOBI, AZW3, FB2)** to Markdown **on your own machine**: LaTeX
+equations, figures, tables, headings, and whole books split into linked chapter notes. Use it as a **command-line tool** (plain Markdown, works anywhere) or as an
 **Obsidian plugin**. Documents are never uploaded.
 
 ## Features
@@ -26,6 +26,7 @@ whole books split into linked chapter notes. Use it as a **command-line tool** (
 - Two output flavours: `plain` (standard Markdown links and images) and `obsidian` (wikilinks and `![[embeds]]`).
 - Clean notes: the internal per-page comments are removed after heading repair (`--page-markers` keeps them).
 - Only new files are written; existing notes and source PDFs are never overwritten.
+- **E-books** (see [E-books](#e-books)): read directly with Pandoc, no model or GPU, in seconds.
 
 **Model:** PaddleOCR-VL-1.6 served by llama.cpp, with the recommended **2.5 Balanced** page resolution. The tested
 setup used about **3 GB VRAM** on a **16 GB GPU**; an 8 GB card is expected to fit but is untested.
@@ -45,7 +46,7 @@ llama.cpp: build it yourself. Details, other platforms, update, uninstall and tr
 [docs/install.md](docs/install.md).
 
 ```bash
-uv tool install git+https://github.com/jyothisable/pdf2md-local@0.7.2   # the pdf2md command (a fixed release)
+uv tool install git+https://github.com/jyothisable/pdf2md-local@0.8.0   # the pdf2md command (a fixed release)
 pdf2md setup       # once: worker environment, model, and a prebuilt llama.cpp (llama-server) if you have none
 pdf2md selftest    # converts a bundled 2-page sample and checks the result
 ```
@@ -84,6 +85,31 @@ Machine-readable output: `PROGRESS <done> <total>` lines while converting, one `
 PDF (notes written, failed pages, formulas kept as pictures, math warnings), `pdf2md check --json` (readiness and
 version) and `pdf2md info --json` (time estimate). `pdf2md --version` prints the version.
 
+## E-books
+
+An EPUB already contains its text, headings, tables, images and (often) MathML, so it is read directly instead of
+through OCR: no model, no GPU and no `pdf2md setup` needed, only [Pandoc](https://pandoc.org/installing.html) 2.15 or
+newer. MOBI, AZW3 and FB2 are first turned into EPUB with [Calibre](https://calibre-ebook.com/download)'s
+`ebook-convert` (only DRM-free books; DRM-protected ones are refused with a message).
+
+```bash
+pdf2md book.epub --split-chapters              # same options and output layout as for PDFs
+pdf2md kindle-book.azw3 -o out/                # needs Calibre's ebook-convert
+uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.8.0"   # bundles Pandoc (about 150 MB)
+```
+
+- **Chapters come from the book's table of contents.** A half-title or Part entry that only wraps chapters opens its
+  first chapter; title page, imprint, dedication and similar pages become *Front matter*; notes, index, glossary,
+  appendices and colophon after the last chapter become back-matter notes. Numbered chapters keep their numbers
+  (`01 Vectors`); otherwise notes are numbered in reading order. Each note's own title is its only H1.
+- **Maths:** MathML becomes `$…$` / `$$…$$`, using the author's TeX annotation when the book has one.
+- **Links stay working:** links between the book's files (to chapters, sections, endnotes, back-links) become links
+  between the notes, to the heading or a block anchor; in-document footnotes become Markdown footnotes.
+- Figures are copied to `assets/` (only those the text uses); code blocks keep their language.
+- `pdf2md check` shows whether Pandoc and Calibre are found (`$PDF2MD_PANDOC` and `$PDF2MD_EBOOK_CONVERT` override).
+- The archive is treated as untrusted: nothing is extracted by its own paths, sizes are limited and Pandoc runs with
+  `--sandbox`.
+
 ## Obsidian plugin
 
 Desktop only. After installing and checking the command-line tool as above:
@@ -95,6 +121,8 @@ Desktop only. After installing and checking the command-line tool as above:
 3. Right-click a PDF or folder → **Convert to Markdown**. For a PDF with bookmarks you first pick chapters (all ticked,
    with page ranges and estimated times; **Convert whole PDF** skips the choice), or use the command palette (page ranges, several PDFs, cancel).
    Before a long conversion the plugin shows the page count and estimated time and asks you to confirm.
+   E-books (EPUB, MOBI, AZW3, FB2) convert straight away: no chapter picker, estimate or model server, only Pandoc
+   (and Calibre for Kindle formats) is checked.
 
 The progress window shows pages, stage and ETA; **Run in background** keeps the conversion running and the status bar
 reopens it. When it finishes, it lists the notes written (one link per PDF in a batch) and a **needs review** report:
@@ -107,7 +135,7 @@ match the plugin's.
 
 - It runs the `pdf2md` program you installed (and, only if nothing is listening, `pdf2md serve` or your own start
   command) as a local process, and stops it afterwards. It **never installs, downloads or updates anything itself**.
-- It reads the selected PDFs from your vault and writes new notes and images into your vault (or the output folder you set).
+- It reads the selected PDFs and e-books from your vault and writes new notes and images into your vault (or the output folder you set).
 - No telemetry, ads or accounts. Converting only talks to the model server address you configure (default
   `127.0.0.1`). `pdf2md setup`, which you run in a terminal, contacts PyPI (Python packages), Hugging Face (the model)
   and GitHub (the llama.cpp release list and download).

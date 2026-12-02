@@ -116,7 +116,12 @@ def status(server: str = DEFAULT_SERVER) -> list[dict]:
         {"id": "gpu", "ok": gpu_name() is not None, "required": False,
          "detail": gpu_name() or "no NVIDIA GPU detected by nvidia-smi (other GPUs may work through llama.cpp)",
          "fix": ""},
-    ]
+    ] + _ebook_checks()
+
+
+def _ebook_checks() -> list[dict]:
+    from pdf2md_local.ebook import status_checks
+    return status_checks()
 
 
 def require_ready() -> None:

@@ -57,6 +57,8 @@ import {
 	validPages,
 	baseName,
 	checkOutputFolder,
+	ebookProblem,
+	isEbookExtension,
 	parseResult,
 	pickPdf,
 	retryOutput,
@@ -71,6 +73,9 @@ const KILL_AFTER_MS = 10_000;
 const SETUP_CACHE_MS = 120_000;
 
 const isPdf = (f: TAbstractFile): f is TFile => f instanceof TFile && f.extension.toLowerCase() === "pdf";
+const isEbook = (f: TAbstractFile): f is TFile => f instanceof TFile && isEbookExtension(f.extension);
+/** A PDF or an e-book: anything the tool converts. */
+const isBook = (f: TAbstractFile): f is TFile => isPdf(f) || isEbook(f);
 
 interface Job {
 	proc: ChildProcess;
@@ -132,7 +137,7 @@ export default class Pdf2MdPlugin extends Plugin {
 			name: "Convert PDF to Markdown",
 			callback: () => {
 				const active = this.app.workspace.getActiveFile();
-				if (active && isPdf(active)) void this.convertOne(active);
+				if (active && isBook(active)) void this.convertOne(active);
 				else new PdfPicker(this.app, (f) => void this.convertOne(f)).open();
 			},
 		});
@@ -159,8 +164,8 @@ export default class Pdf2MdPlugin extends Plugin {
 			id: "convert-several",
 			name: "Convert several PDFs…",
 			callback: () => {
-				const pdfs = this.app.vault.getFiles().filter(isPdf);
-				if (!pdfs.length) new Notice("PDF to Markdown: this vault has no PDFs.");
+				const pdfs = this.app.vault.getFiles().filter(isBook);
+				if (!pdfs.length) new Notice("PDF to Markdown: this vault has no PDFs or e-books.");
 				else new MultiPdfModal(this.app, pdfs, (files) => void this.convertFiles(files)).open();
 			},
 		});
@@ -210,12 +215,21 @@ export default class Pdf2MdPlugin extends Plugin {
 							.setIcon("list-checks")
 							.onClick(() => void this.chooseChapters(file)),
 					);
+				} else if (isEbook(file)) {
+					menu.addItem((item) =>
+						item
+							.setTitle("Convert to Markdown")
+							.setIcon("file-text")
+							.onClick(() => void this.convertFiles([file])),
+					);
 				} else if (file instanceof TFolder) {
 					const pdfs = collectPdfs(file);
 					if (pdfs.length) {
+						const what = pdfs.every((f) => isPdf(f)) ? `PDF${pdfs.length === 1 ? "" : "s"}` : pdfs.every((f) => isEbook(f))
+							? `e-book${pdfs.length === 1 ? "" : "s"}` : "PDFs and e-books";
 						menu.addItem((item) =>
 							item
-								.setTitle(`Convert all ${pdfs.length} PDF${pdfs.length === 1 ? "" : "s"} in this folder to Markdown`)
+								.setTitle(`Convert all ${pdfs.length} ${what} in this folder to Markdown`)
 								.setIcon("files")
 								.onClick(() => void this.convertFiles(pdfs)),
 						);
@@ -225,11 +239,11 @@ export default class Pdf2MdPlugin extends Plugin {
 		);
 		this.registerEvent(
 			this.app.workspace.on("files-menu", (menu, files) => {
-				const pdfs = files.filter(isPdf);
+				const pdfs = files.filter(isBook);
 				if (pdfs.length >= 2) {
 					menu.addItem((item) =>
 						item
-							.setTitle(`Convert ${pdfs.length} PDFs to Markdown`)
+							.setTitle(`Convert ${pdfs.length} ${pdfs.every((f) => isPdf(f)) ? "PDFs" : "files"} to Markdown`)
 							.setIcon("files")
 							.onClick(() => void this.convertFiles(pdfs)),
 					);
@@ -287,7 +301,7 @@ export default class Pdf2MdPlugin extends Plugin {
 	 * Ask the installed `pdf2md` whether it is ready. The plugin never installs or downloads anything: when something
 	 * is missing it only shows which terminal command to run, with a copy button.
 	 */
-	async checkSetup(verbose = false): Promise<{ ready: boolean; serverUp: boolean } | null> {
+	async checkSetup(verbose = false, files?: TFile[]): Promise<{ ready: boolean; serverUp: boolean } | null> {
 		const s = this.settings;
 		const out = await this.runTool(["check", "--json", "--server", s.paddleServer]);
 		const check = out === null ? null : parseCheck(out);
@@ -298,7 +312,10 @@ export default class Pdf2MdPlugin extends Plugin {
 		const warning = versionWarning(check.version, this.manifest.version);
 		if (warning) new Notice(`PDF to Markdown: ${warning}`, 12000);
 		const serverUp = check.checks.find((c) => c.id === "server")?.ok ?? false;
-		const problem = setupProblem(check, s.serveCommand.trim() !== "");
+		// e-books need only Pandoc (and Calibre for Kindle formats); the model setup matters only when PDFs are included
+		const pdfsIncluded = !files || files.some(isPdf);
+		const problem = (pdfsIncluded ? setupProblem(check, s.serveCommand.trim() !== "") : null)
+			?? ebookProblem(check, (files ?? []).map((f) => f.extension));
 		if (problem) {
 			new SetupModal(this.app, s.pdf2mdPath, check.checks, problem, warning, this.manifest.version).open();
 			return null;
@@ -323,6 +340,10 @@ export default class Pdf2MdPlugin extends Plugin {
 	// ---- starting a conversion ---------------------------------------------------------------
 
 	private async convertOne(file: TFile) {
+		if (isEbook(file)) {
+			void this.convertFiles([file]);
+			return;
+		}
 		if (this.settings.chooseChapters && (await this.offerChapters(file))) return;
 		if (this.settings.askForPages) this.askPages(file);
 		else void this.convertFiles([file]);
@@ -412,9 +433,12 @@ export default class Pdf2MdPlugin extends Plugin {
 		if (!files.length) return;
 		const cached = this.setupCache && Date.now() - this.setupCache.at < SETUP_CACHE_MS ? this.setupCache.value : null;
 		this.setupCache = null;
-		const ready = cached ?? (await this.checkSetup());
+		const ebooks = files.some(isEbook);
+		const ready = (ebooks ? null : cached) ?? (await this.checkSetup(false, files));
 		if (!ready) return;
-		if (!opts.skipEstimate && !(await this.confirmEstimate(files, base, files.length === 1 ? pages : undefined, ready.serverUp))) return;
+		const pdfs = files.filter(isPdf);       // the estimate is about PDF pages; e-books take seconds
+		if (pdfs.length && !opts.skipEstimate
+			&& !(await this.confirmEstimate(pdfs, base, files.length === 1 ? pages : undefined, ready.serverUp))) return;
 
 		let outAbs = opts.outAbs;
 		if (outAbs === undefined) {
@@ -820,13 +844,13 @@ function lineSplitter(onLine: (line: string) => void): (chunk: string) => void {
 	};
 }
 
-/** Every PDF under a folder, in a stable order. */
+/** Every PDF and e-book under a folder, in a stable order. */
 function collectPdfs(folder: TFolder): TFile[] {
 	const out: TFile[] = [];
 	const walk = (f: TFolder) => {
 		for (const c of f.children) {
 			if (c instanceof TFolder) walk(c);
-			else if (isPdf(c)) out.push(c);
+			else if (isBook(c)) out.push(c);
 		}
 	};
 	walk(folder);
@@ -839,7 +863,7 @@ class PdfPicker extends FuzzySuggestModal<TFile> {
 		this.setPlaceholder(items ? "Several PDFs have this name: choose one" : "Choose a PDF to convert to Markdown");
 	}
 	getItems(): TFile[] {
-		return this.items ?? this.app.vault.getFiles().filter(isPdf);
+		return this.items ?? this.app.vault.getFiles().filter(isBook);
 	}
 	getItemText(f: TFile): string {
 		return f.path;
@@ -1317,7 +1341,7 @@ class Pdf2MdSettingTab extends PluginSettingTab {
 				.setValue(String(s.paddleScale)).onChange(async (v) => { s.paddleScale = Number(v); await save(); }));
 
 		new Setting(containerEl).setName("Output").setHeading();
-		new Setting(containerEl).setName("Split books into chapters").setDesc("Writes a folder with an index, front matter, one note per chapter and back matter. Uses the PDF's numbered chapter bookmarks, or numbered chapter headings; otherwise one note is written.")
+		new Setting(containerEl).setName("Split books into chapters").setDesc("Writes a folder with an index, front matter, one note per chapter and back matter. PDFs: at numbered chapter bookmarks or headings; e-books: at the table of contents. Otherwise one note is written.")
 			.addToggle((t) => t.setValue(s.splitChapters).onChange(async (v) => { s.splitChapters = v; await save(); }));
 		new Setting(containerEl).setName("Output folder").setDesc("Vault-relative folder. Empty = next to the PDF.")
 			.addText((t) => t.setPlaceholder("e.g. Imports").setValue(s.outputFolder).onChange(async (v) => { s.outputFolder = v; await save(); }));

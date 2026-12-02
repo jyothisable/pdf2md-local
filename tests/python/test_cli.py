@@ -207,7 +207,7 @@ class BatchTests(unittest.TestCase):
             self.assertIn("folder", str(cm.exception.code))
             with self.assertRaises(SystemExit) as cm:
                 Env(d).run([a, str(Path(d) / "missing.pdf")])
-            self.assertIn("not a PDF file", str(cm.exception.code))
+            self.assertIn("not a PDF or e-book", str(cm.exception.code))
 
 
 class BackupHookTests(unittest.TestCase):
@@ -257,7 +257,7 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             data = __import__("json").loads(buf.getvalue())
             self.assertFalse(data["ready"])
-            self.assertEqual({c["id"] for c in data["checks"]}, {"worker", "model", "llama-server", "server", "gpu"})
+            self.assertEqual({c["id"] for c in data["checks"]}, {"worker", "model", "llama-server", "server", "gpu", "pandoc", "ebook-convert"})
             self.assertTrue(all(c["fix"] for c in data["checks"] if c["required"] and not c["ok"]))
 
     def test_no_install_or_download_outside_setup(self):

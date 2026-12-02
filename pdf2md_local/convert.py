@@ -369,9 +369,11 @@ def main(argv: list[str] | None = None) -> None:
         from pdf2md_local import backend
         sys.exit(backend.main(argv))
     ap = argparse.ArgumentParser(
-        prog="pdf2md", description="Convert PDFs to Markdown locally (maths as LaTeX, figures, tables, chapters). "
-        "First run `pdf2md setup` once; `pdf2md check` verifies it; `pdf2md serve` starts the model server.")
-    ap.add_argument("pdf", type=Path, nargs="+", help="one or more PDFs, converted one after another")
+        prog="pdf2md", description="Convert PDFs and e-books to Markdown locally (maths as LaTeX, figures, tables, "
+        "chapters). PDFs: first run `pdf2md setup` once; `pdf2md check` verifies it; `pdf2md serve` starts the model "
+        "server. E-books (EPUB; MOBI, AZW3 and FB2 through Calibre) need only Pandoc: no model, no GPU.")
+    ap.add_argument("pdf", type=Path, nargs="+", metavar="file",
+                    help="one or more PDFs or e-books (.epub, .mobi, .azw3, .fb2), converted one after another")
     ap.add_argument("-o", "--out", type=Path, help="output .md path or directory (default: next to the PDF)")
     ap.add_argument("--flavor", choices=FLAVORS, default="auto",
                     help="plain = standard Markdown links and images; obsidian = wikilinks and ![[embeds]]; "
@@ -402,7 +404,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pages", help="convert only these pages, e.g. 10-40 or 10-40,60-80,95 (1-based, inclusive)")
     ap.add_argument("--split-chapters", action="store_true",
                     help="write a folder of notes (contents, front matter, one note per chapter, back matter) "
-                         "instead of one big note; needs numbered chapter headings")
+                         "instead of one big note; PDFs: at numbered chapter bookmarks or headings; e-books: at the "
+                         "table of contents")
     ap.add_argument("--backup-command", default=os.environ.get("PDF2MD_BACKUP_COMMAND"),
                     help="command to run before writing into an Obsidian vault (default: $PDF2MD_BACKUP_COMMAND, none)")
     ap.add_argument("--page-markers", action="store_true",
@@ -414,18 +417,22 @@ def main(argv: list[str] | None = None) -> None:
     if not 1 <= a.paddle_scale <= 4:
         ap.error("--paddle-scale must be between 1 and 4")
 
+    from pdf2md_local.ebook import EBOOK_SUFFIXES, convert_ebook
     pdfs = [p.expanduser().resolve() for p in a.pdf]
-    bad = [str(p) for p in pdfs if not p.is_file() or p.suffix.lower() != ".pdf"]
+    bad = [str(p) for p in pdfs if not p.is_file() or p.suffix.lower() not in {".pdf"} | EBOOK_SUFFIXES]
     if bad:
-        sys.exit("error: not a PDF file: " + ", ".join(bad))
+        sys.exit("error: not a PDF or e-book (EPUB, MOBI, AZW3, FB2) file: " + ", ".join(bad))
     if len(pdfs) > 1 and a.out and a.out.suffix.lower() == ".md":
-        sys.exit("error: with several PDFs, -o must be a folder, not a .md file")
+        sys.exit("error: with several files, -o must be a folder, not a .md file")
     failures: list[str] = []
     for i, pdf in enumerate(pdfs, 1):
         if len(pdfs) > 1:
             print(f"\n=== PDF {i}/{len(pdfs)}: {pdf.name}", flush=True)
         try:
-            convert_pdf(a, pdf)
+            if pdf.suffix.lower() in EBOOK_SUFFIXES:
+                convert_ebook(a, pdf)
+            else:
+                convert_pdf(a, pdf)
         except SystemExit as e:       # one bad PDF must not stop the rest of a batch
             if len(pdfs) == 1 or e.code == 143:
                 raise

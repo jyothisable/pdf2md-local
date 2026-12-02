@@ -1,9 +1,9 @@
 {
 	"id": "pdf2md-local",
 	"name": "PDF to Markdown (pdf2md-local)",
-	"version": "0.7.2",
+	"version": "0.8.0",
 	"minAppVersion": "1.5.7",
-	"description": "Convert PDFs to Markdown on your computer: LaTeX maths, figures, tables and chapter notes. Needs the pdf2md tool.",
+	"description": "Convert PDFs and e-books (EPUB, MOBI, AZW3) to Markdown on your computer: LaTeX maths, figures, tables and chapter notes. Needs the pdf2md tool.",
 	"author": "jyothisable",
 	"authorUrl": "https://github.com/jyothisable",
 	"isDesktopOnly": true

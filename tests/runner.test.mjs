@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
 	DEFAULT_SETTINGS, splitArgs, buildArgs, parseLine, statusText, augmentedPath, toVaultPath, noteToOpen,
-	batchLabel, validPages, toolEnv, quoteArg, migrateSettings, parseCheck, setupProblem,
+	batchLabel, validPages, toolEnv, quoteArg, migrateSettings, parseCheck, setupProblem, ebookProblem, isEbookExtension,
 	parseEstimate, buildInfoArgs, estimateText, needsConfirmation,
 	initialState, reduce, fractionOverall, etaSeconds, formatDuration, etaLabel, statusBarText,
 	updateCommand, versionWarning, checkOutputFolder, parseResult, needsReview, reviewItems, retryOutput, pickPdf,
@@ -442,4 +442,16 @@ test("chapter picker in the normal flow: when offered and what it converts", () 
 	assert.equal(DEFAULT_SETTINGS.chooseChapters, true);
 	assert.equal(migrateSettings({ splitChapters: true }).chooseChapters, true);
 	assert.equal(migrateSettings({ chooseChapters: false }).chooseChapters, false);
+});
+
+test("e-books need Pandoc (and Calibre for Kindle formats), not the model", () => {
+	const row = (id, ok) => ({ id, ok, required: false, detail: id, fix: `install ${id}` });
+	const base = [{ id: "worker", ok: false, required: true, detail: "worker", fix: "pdf2md setup" }];
+	assert.equal(isEbookExtension("EPUB"), true);
+	assert.equal(isEbookExtension("pdf"), false);
+	assert.equal(ebookProblem({ checks: [...base, row("pandoc", true), row("ebook-convert", false)] }, ["epub"]), null);
+	assert.match(ebookProblem({ checks: [...base, row("pandoc", false), row("ebook-convert", true)] }, ["epub"]), /needs Pandoc.*install pandoc/);
+	assert.match(ebookProblem({ checks: [...base, row("pandoc", true), row("ebook-convert", false)] }, ["azw3"]), /Calibre/);
+	assert.match(ebookProblem({ checks: base }, ["epub"]), /too old/);
+	assert.equal(ebookProblem({ checks: base }, ["pdf"]), null);
 });
