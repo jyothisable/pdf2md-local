@@ -335,7 +335,16 @@ class SplitTests(unittest.TestCase):
     def test_no_chapters_means_no_split(self):
         self.assertIsNone(m.split_book("# Title\n\ntext\n\n## 1.1 x\n", "B"))
         self.assertIsNone(m.split_book("# 1 Only one\n\ntext\n", "B"))
-        self.assertIsNone(m.split_book("# 2 Starts at two\n\n# 3 x\n", "B"))     # must start at 1
+        self.assertIsNone(m.split_book("# 2 Only two\n\n# 4 x\n", "B"))           # numbers must be consecutive
+
+    def test_selection_may_start_after_chapter_one(self):
+        notes = m.split_book("# 2 Starts at two\n\na\n\n# 3 x\n\nb\n", "B")    # e.g. --pages from chapter 2
+        self.assertEqual([n["file"] for n in notes], ["02 Starts at two", "03 x"])
+
+    def test_level_two_chapters_when_no_level_one_sequence(self):
+        md = "# Part I Foundations\n\n## 1 Intro\n\n### 1.1 A\n\n## 2 Algebra\n\nb\n"
+        notes = m.split_book(md, "B")
+        self.assertEqual([n["file"] for n in notes], ["00 Front matter", "01 Intro", "02 Algebra"])
 
     def test_names_are_safe_and_unique(self):
         self.assertEqual(m.safe_name('A: b/c? "d" #e [f] ^g'), "A b c d e f g")

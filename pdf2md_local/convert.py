@@ -218,6 +218,7 @@ def _convert_locked(a, pdf, cache, cache_dir, out, assets, total, sel, spec, bat
         guard.__exit__()
 
     md = fix_headings(md)
+    outline: list[dict] = []
     try:
         outline = read_pdf_outline(pdf)
         md, heading_report = repair_pdf_headings(md, outline)
@@ -246,9 +247,9 @@ def _convert_locked(a, pdf, cache, cache_dir, out, assets, total, sel, spec, bat
         print(f"  ... {len(issues) - 20} more")
 
     date = dt.date.today().isoformat()
-    notes = split_book_paged(marked, pdf.stem, True) if a.split_chapters else None
+    notes = split_book_paged(marked, pdf.stem, True, outline) if a.split_chapters else None
     if a.split_chapters and not notes:
-        print("warning: no numbered chapter headings found; writing a single note instead")
+        print("warning: no chapters found (no numbered chapter bookmarks or headings); writing a single note instead")
     folder = unique_dir(out.with_suffix("")) if notes else None
     if folder:
         assets = folder / "assets"

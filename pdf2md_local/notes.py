@@ -2,6 +2,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import html.parser
 import json
 import re
@@ -10,7 +11,7 @@ import urllib.parse
 from pathlib import Path
 
 from pdf2md_local.latex import simplify_light_math, text_macros_to_unicode
-from pdf2md_local.outline import HEADING, wants_page_link
+from pdf2md_local.outline import HEADING, heading_key, wants_page_link
 
 AMP_ENTITY = re.compile(r"&amp;(?!(?:[A-Za-z][A-Za-z0-9]*|#\d+|#x[0-9A-Fa-f]+);)")
 
@@ -26,6 +27,7 @@ def unescape_entities(md: str) -> str:
 
 
 CHAPTER_H1 = re.compile(r"^# (\d{1,3})[ \t]+(\S.*?)[ \t]*$")
+CHAPTER_H2 = re.compile(r"^## (\d{1,3})[ \t]+(\S.*?)[ \t]*$")
 BACK_HEADING = re.compile(r"^#{1,2} (bibliography|references|index|glossary)\s*$", re.I)
 UNSAFE_NAME = re.compile(r'[\\/:*?"<>|#^\[\]]')
 
@@ -36,16 +38,25 @@ def safe_name(text: str, limit: int = 80) -> str:
 
 
 def find_chapters(lines: list[str]) -> list[tuple[int, int, str]]:
-    """(line index, number, title) of `# N Title` headings numbered 1, 2, 3 ... in order, outside code."""
-    found, expected, in_code = [], 1, False
-    for i, line in enumerate(lines):
-        if line.strip().startswith(("```", "~~~")):
-            in_code = not in_code
-        m = None if in_code else CHAPTER_H1.match(line)
-        if m and int(m.group(1)) == expected and not re.search(r"\s\d{1,4}$", m.group(2)):  # not a ToC entry
-            found.append((i, expected, m.group(2)))
-            expected += 1
-    return found
+    """(line index, number, title) of `# N Title` headings numbered in order (N, N+1, ...), outside code.
+
+    The first chapter may have any number (a page selection can start mid-book). Level-1 headings are tried first;
+    `## N Title` counts only when no level-1 sequence exists (books whose bookmarks put Parts above chapters)."""
+    for pattern in (CHAPTER_H1, CHAPTER_H2):
+        found, expected, in_code = [], None, False
+        for i, line in enumerate(lines):
+            if line.strip().startswith(("```", "~~~")):
+                in_code = not in_code
+            m = None if in_code else pattern.match(line)
+            if not m or re.search(r"\s\d{1,4}$", m.group(2)):  # not a ToC entry
+                continue
+            n = int(m.group(1))
+            if expected is None and n >= 1 or n == expected:
+                found.append((i, n, m.group(2)))
+                expected = n + 1
+        if len(found) >= 2:
+            return found
+    return []
 
 
 def split_book(md: str, book: str) -> list[dict] | None:
@@ -78,6 +89,181 @@ def split_book(md: str, book: str) -> list[dict] | None:
         end = cuts[k + 1][0] if k + 1 < len(cuts) else len(lines)
         body = "\n".join(lines[start + 1:end]).strip("\n")
         notes.append({"title": title, "kind": kind, "chapter": n or None, "body": body})
+    used: set[str] = set()
+    back_no = 90
+    for note in notes:
+        if note["kind"] == "front":
+            stem = "00 Front matter"
+        elif note["kind"] == "chapter":
+            stem = f"{note['chapter']:0{width}d} {safe_name(note['title'])}"
+        else:
+            stem = f"{back_no} {safe_name(note['title'])}"
+            back_no += 1
+        while stem in used:
+            stem += " (2)"
+        used.add(stem)
+        note["file"] = stem
+    return notes
+
+
+# A numbered chapter bookmark: "3 Title", "3. Title", "Chapter 3: Title", "Chapter 3 - Title", "3_Title_(x)".
+# "3.1 Title" (a section) is not one.
+OUTLINE_CHAPTER = re.compile(r"^(?:chapter[ \t_]+)?(\d{1,3})(?![.\d]*\d)(?:[ \t_]*[.:\-–—][ \t_]*|[ \t_]+)(\S.*)$", re.I)
+_PAGE_LINE = re.compile(r"^<!-- pdf2md:page=(\d+) -->[ \t]*$")
+
+
+def _outline_title(title: str) -> str:
+    t = title.replace("_", " ") if " " not in title else title
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _outline_chapters(outline: list[dict]) -> tuple[int, list[int]] | None:
+    """(chapter level, indexes of the numbered chapter entries): the shallowest bookmark level with at least two
+    numbered chapters in increasing order. None when the bookmarks do not number their chapters."""
+    for level in sorted({e["level"] for e in outline}):
+        idx = [k for k, e in enumerate(outline) if e["level"] == level and OUTLINE_CHAPTER.match(_outline_title(e["title"]))]
+        if len(idx) < 2:
+            continue
+        nums = [int(OUTLINE_CHAPTER.match(_outline_title(outline[k]["title"])).group(1)) for k in idx]
+        if all(b > a for a, b in zip(nums, nums[1:])):
+            return level, idx
+        return None
+    return None
+
+
+def _title_key(text: str) -> str:
+    """Letters and digits of a title without its chapter number or "Chapter N" prefix, for matching."""
+    t = _outline_title(text)
+    m = OUTLINE_CHAPTER.match(t)
+    return heading_key(m.group(2) if m else t)[1]
+
+
+def _shift_headings(body: str) -> str:
+    """Raise every heading of a note so the shallowest one is `##` (the note's own title is the only `#`)."""
+    lines, in_code, levels = body.split("\n"), False, []
+    for line in lines:
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+        m = None if in_code else re.match(r"^(#{1,6}) \S", line)
+        if m:
+            levels.append(len(m.group(1)))
+    if not levels or min(levels) <= 2:
+        return body
+    shift, in_code = min(levels) - 2, False
+    for i, line in enumerate(lines):
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+        elif not in_code and re.match(r"^#{1,6} \S", line):
+            lines[i] = line[shift:]
+    return "\n".join(lines)
+
+
+def split_book_outline(md: str, book: str, outline: list[dict]) -> list[dict] | None:
+    """Cut a book note (with its page markers) at the PDF's own chapter bookmarks. None when the bookmarks have no
+    numbered chapters or fewer than two of them fall in the converted pages.
+
+    Each chapter starts on its bookmark's page (or the page of a Part bookmark just before it), at the chapter
+    heading when that page has one. Unnumbered bookmarks at chapter level stay with the chapter before them
+    (e.g. Exercises); before the first chapter they are front matter, after the last one back matter (References,
+    Index, appendices). Nothing is dropped except the matched chapter heading lines."""
+    found = _outline_chapters(outline or [])
+    if not found:
+        return None
+    level, chapter_idx = found
+    lines = md.split("\n")
+    page_at: list[tuple[int, int]] = []                     # (line, page) of every page marker, in order
+    in_code = False
+    for i, line in enumerate(lines):
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+        m = None if in_code else _PAGE_LINE.match(line)
+        if m:
+            page_at.append((i, int(m.group(1))))
+    if not page_at:
+        return None
+
+    last_ch = chapter_idx[-1]
+    cuts: list[dict] = []
+    for k, e in enumerate(outline):
+        if k in chapter_idx:
+            m = OUTLINE_CHAPTER.match(_outline_title(e["title"]))
+            start = e["page"]
+            # a Part (or other wrapper) bookmark right before the chapter: its title page opens the chapter
+            j, below = k - 1, level
+            while j >= 0 and outline[j]["level"] < below:       # only the chapter's direct ancestors
+                start, below = min(start, outline[j]["page"]), outline[j]["level"]
+                j -= 1
+            cuts.append({"kind": "chapter", "chapter": int(m.group(1)), "title": m.group(2).strip(),
+                         "page": e["page"], "start": start, "match": e["title"]})
+        elif k > last_ch and e["level"] <= level:
+            cuts.append({"kind": "back", "chapter": None, "title": _outline_title(e["title"]),
+                         "page": e["page"], "start": e["page"], "match": e["title"]})
+    # a back entry nested in a back wrapper on the same page ("Appendices" > "Appendix A") is one note
+    merged: list[dict] = []
+    for c in cuts:
+        if merged and c["kind"] == "back" and merged[-1]["kind"] == "back" and merged[-1]["start"] == c["start"]:
+            continue
+        merged.append(c)
+    cuts = merged
+
+    def line_for(c: dict, upto: int | None) -> int | None:
+        """First line of the cut: the marker of its start page (or the next converted page before the following
+        cut), moved to the chapter heading when that page shows it."""
+        cand = [(i, p) for i, p in page_at if p >= c["start"] and (upto is None or p < upto)]
+        if not cand:
+            return None
+        i0, p0 = cand[0]
+        # the bookmark's page and the one after it (some PDFs point a bookmark at the bottom of the previous page)
+        last = max(p0, c["page"]) + 1
+        if upto is not None:
+            last = min(last, upto - 1)
+        end = next((i for i, p in page_at if p > last), len(lines))
+        wants = {_title_key(c["match"]), _title_key(c["title"])}
+        home = max(p0, c["page"])                      # the page the bookmark points to (or the first one converted)
+        page_no, first_line = p0, False
+        for i in range(i0 + 1, end):
+            pm = _PAGE_LINE.match(lines[i])
+            if pm:
+                page_no, first_line = int(pm.group(1)), True
+                continue
+            text = lines[i].strip()
+            if not text or re.match(r"^\[\[[^\]]*\.pdf#page=\d+", text):   # blank lines and page links
+                continue
+            on_next, is_first, first_line = page_no > home, first_line, False
+            if on_next and not is_first:                 # on the following page only its opening line may be the title
+                continue
+            h = re.match(r"^#{1,6} +(.+?)\s*$", lines[i])
+            # OCR sometimes leaves the title as a plain line: only an exact, standalone match counts then
+            plain = not h and len(text) <= 120 and not text.startswith(("<", "!", "[", "|", "$", ">")) \
+                and not lines[i - 1].strip() and (i + 1 >= len(lines) or not lines[i + 1].strip())
+            if h or plain:
+                got = _title_key(h.group(1) if h else text)
+                if got and any(got == w or (h and len(w) >= 12 and difflib.SequenceMatcher(None, got, w).ratio() > .9)
+                               for w in wants):
+                    c["heading_line"] = i
+                    # a Part page before the chapter page opens the chapter; otherwise cut at the title itself
+                    return i0 if p0 < c["page"] else i
+        return i0
+
+    starts: list[tuple[int, dict]] = []
+    for n, c in enumerate(cuts):
+        upto = cuts[n + 1]["start"] if n + 1 < len(cuts) else None
+        i = line_for(c, upto)
+        if i is not None and (not starts or i > starts[-1][0]):
+            starts.append((i, c))
+    if sum(1 for _, c in starts if c["kind"] == "chapter") < 2:
+        return None
+
+    notes: list[dict] = []
+    head = "\n".join(lines[:starts[0][0]])
+    if strip_page_markers(head + "\n").strip():
+        notes.append({"title": "Front matter", "kind": "front", "chapter": None, "body": head.strip("\n")})
+    for n, (i, c) in enumerate(starts):
+        end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
+        body = [line for k, line in enumerate(lines[i:end], i) if k != c.get("heading_line")]
+        notes.append({"title": c["title"], "kind": c["kind"], "chapter": c["chapter"],
+                      "body": _shift_headings("\n".join(body).strip("\n"))})
+    width = max(2, len(str(max(c["chapter"] for _, c in starts if c["chapter"]))))
     used: set[str] = set()
     back_no = 90
     for note in notes:
@@ -137,10 +323,12 @@ _PAGE_NUM = re.compile(r"<!-- pdf2md:page=(\d+) -->")
 _TRAILING_PAGE = re.compile(r"<!-- pdf2md:page=\d+ -->\s*$")
 
 
-def split_book_paged(md: str, book: str, keep_markers: bool = False) -> list[dict] | None:
-    """split_book on text that still has its page markers: each note gets "pages" (the pages that start in it; a
-    marker at the very end belongs to the next note). Markers are then removed from the bodies unless kept."""
-    notes = split_book(md, book)
+def split_book_paged(md: str, book: str, keep_markers: bool = False,
+                     outline: list[dict] | None = None) -> list[dict] | None:
+    """Split text that still has its page markers: at the PDF's numbered chapter bookmarks when it has them, else at
+    numbered chapter headings. Each note gets "pages" (the pages that start in it; a marker at the very end belongs
+    to the next note). Markers are then removed from the bodies unless kept."""
+    notes = (split_book_outline(md, book, outline) if outline else None) or split_book(md, book)
     if not notes:
         return None
     for n in notes:

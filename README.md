@@ -13,7 +13,8 @@ whole books split into linked chapter notes. Use it as a **command-line tool** (
 ## Features
 
 - Inline/display LaTeX (`$…$`, `$$…$$`), figures and tables.
-- **Chapter splitting** with a contents index and Previous / Contents / Next links.
+- **Chapter splitting** with a contents index and Previous / Contents / Next links, at the PDF's own chapter
+  bookmarks when it has numbered ones (books with Parts, unnumbered chapter headings), else at numbered headings.
 - **Convert chosen chapters** from the PDF's bookmarks (`pdf2md outline`, `--pages 10-40,60-80`).
 - **Linked cross-references:** "Figure 1.2", "Eq. (3.4)", "Theorem 2.1", "Section 1.2" become links to the figure,
   numbered equation, theorem or heading, across chapter notes. The PDF's own links are used first where it has them;
@@ -44,7 +45,7 @@ llama.cpp: build it yourself. Details, other platforms, update, uninstall and tr
 [docs/install.md](docs/install.md).
 
 ```bash
-uv tool install git+https://github.com/jyothisable/pdf2md-local@0.7.1   # the pdf2md command (a fixed release)
+uv tool install git+https://github.com/jyothisable/pdf2md-local@0.7.2   # the pdf2md command (a fixed release)
 pdf2md setup       # once: worker environment, model, and a prebuilt llama.cpp (llama-server) if you have none
 pdf2md selftest    # converts a bundled 2-page sample and checks the result
 ```

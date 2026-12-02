@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2
+
+**Fixes**
+- **Chapter splitting uses the PDF's bookmarks.** Books whose bookmarks number their chapters (`1 Title`, `1. Title`, `Chapter 1: Title`, `Chapter 1 - Title`, `1_Title`) are cut at those chapters, so a book now splits even when its chapter headings came out as `##` (Parts above chapters, as in *Mathematics for Machine Learning*), lost their numbers, or chapter 1 was not converted. A Part's title page opens its first chapter; unnumbered bookmarks at chapter level (Exercises) stay with their chapter; References, Index and appendices after the last chapter become back-matter notes. The cut moves to the chapter title on the bookmarked page (or at the top of the next page, for bookmarks that point one page early), and sections are raised so each note's shallowest heading is `##`.
+- Without numbered bookmarks (or with none), the heading-based split now also accepts `## N Title` chapters when there is no `# N Title` sequence, and a sequence may start after chapter 1 (page selections).
+
 ## 0.7.1
 
 - Plugin: **Convert to Markdown** on a PDF with bookmarks now opens the chapter picker first, with everything selected, **Convert whole PDF**, **Convert selected** and **Pages…**. The setting **Choose chapters before converting** (on by default) turns this step off.
