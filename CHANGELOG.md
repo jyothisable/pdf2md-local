@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.1
+
+Tested on samples of 35 PDFs and 6 e-books.
+
+**PDF chapter splitting**
+- Bookmarks whose chapters are not numbered now split too (Understanding Deep Learning, High-Dimensional Probability, Patterns, Predictions, and Actions ...). Parts and untitled groupings ("Core Material") are opened up and their page opens the first chapter; a chapter-level "Exercises" or "Notes" bookmark stays with its chapter; preface, contents and cover bookmarks go to front matter; references, index, hints and appendices after the last chapter become back matter.
+- Mixed levels: a numbered chapter beside Parts (Probabilistic ML's "1 Introduction") and a Part with a single chapter (Ensemble Methods) keep chapter 1.
+- Chapters whose sections have subsections are no longer mistaken for Parts (The Hundred-Page ML Book, Learning Theory from First Principles, Elements of Differentiable Programming).
+- Not split: short papers (sections a page or two apart), broken bookmark nesting, file-name or repeated bookmark titles; the heading split is used instead.
+- Without bookmarks: when OCR loses a chapter's big numeral, the heading before the first "N.1" section is chapter N.
+- Unnumbered chapters take the number printed next to the title ("1" on its own line), and notes are numbered by their place in the whole book (also for page selections). A Part title left in a chapter note no longer makes a second H1.
+
+**E-books**
+- Escaped brackets (`\[0, 1\]`, `[1]`) are text, no longer `$$` maths blocks.
+- `<figure>`, `<div>` and `<h6>` caption wrappers are removed so embedded figures render in Obsidian; tables stay HTML.
+- Headings wrapped in italics are unwrapped, so links to them work.
+- Section titles styled as plain or quoted paragraphs (MOBI/AZW3 through Calibre) become headings when the table of contents lists them.
+- A numbered chapter is never treated as a Part; Parts with a page of introduction still open their first chapter (Kohavi's Trustworthy Online Controlled Experiments now has its 23 chapters).
+- Contents, reviews, title and imprint pages go to front matter; after the last numbered chapter everything (epilogue, lettered appendices) is back matter; front matter has a single H1.
+
 ## 0.8.0
 
 - **E-books:** `pdf2md book.epub` converts EPUB with Pandoc (no model, no GPU); MOBI, AZW3, AZW and FB2 go through Calibre's `ebook-convert` first. Chapter notes follow the book's table of contents (half-title and Part wrappers expanded, boilerplate grouped as front matter, notes/index/appendices as back matter, numbered chapters keep their numbers); MathML becomes LaTeX (the author's TeX annotation first); links between the book's files, endnotes and back-links become links between notes; in-document footnotes become Markdown footnotes; figures go to `assets/`. DRM-protected books are refused. Same output layout, flavours, callouts, cross-references, backup and never-overwrite rules as PDFs.

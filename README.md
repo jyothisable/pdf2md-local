@@ -14,7 +14,9 @@ equations, figures, tables, headings, and whole books split into linked chapter 
 
 - Inline/display LaTeX (`$…$`, `$$…$$`), figures and tables.
 - **Chapter splitting** with a contents index and Previous / Contents / Next links, at the PDF's own chapter
-  bookmarks when it has numbered ones (books with Parts, unnumbered chapter headings), else at numbered headings.
+  bookmarks (numbered or not; Parts and other groupings are opened up, Exercises/Notes stay with their chapter,
+  preface pages go to front matter, references/index/appendices to back matter), else at the chapter headings
+  (also when OCR lost the chapter number: the heading before the first `N.1` section). Short papers stay one note.
 - **Convert chosen chapters** from the PDF's bookmarks (`pdf2md outline`, `--pages 10-40,60-80`).
 - **Linked cross-references:** "Figure 1.2", "Eq. (3.4)", "Theorem 2.1", "Section 1.2" become links to the figure,
   numbered equation, theorem or heading, across chapter notes. The PDF's own links are used first where it has them;
@@ -46,7 +48,7 @@ llama.cpp: build it yourself. Details, other platforms, update, uninstall and tr
 [docs/install.md](docs/install.md).
 
 ```bash
-uv tool install git+https://github.com/jyothisable/pdf2md-local@0.8.0   # the pdf2md command (a fixed release)
+uv tool install git+https://github.com/jyothisable/pdf2md-local@0.8.1   # the pdf2md command (a fixed release)
 pdf2md setup       # once: worker environment, model, and a prebuilt llama.cpp (llama-server) if you have none
 pdf2md selftest    # converts a bundled 2-page sample and checks the result
 ```
@@ -95,7 +97,7 @@ newer. MOBI, AZW3 and FB2 are first turned into EPUB with [Calibre](https://cali
 ```bash
 pdf2md book.epub --split-chapters              # same options and output layout as for PDFs
 pdf2md kindle-book.azw3 -o out/                # needs Calibre's ebook-convert
-uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.8.0"   # bundles Pandoc (about 150 MB)
+uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.8.1"   # bundles Pandoc (about 150 MB)
 ```
 
 - **Chapters come from the book's table of contents.** A half-title or Part entry that only wraps chapters opens its

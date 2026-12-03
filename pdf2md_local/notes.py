@@ -56,7 +56,68 @@ def find_chapters(lines: list[str]) -> list[tuple[int, int, str]]:
                 expected = n + 1
         if len(found) >= 2:
             return found
-    return []
+    return _infer_chapters(lines)
+
+
+_SECTION = re.compile(r"^#{1,6} +(\d{1,3})\.(\d{1,2})\b")
+_ANY_HEADING = re.compile(r"^#{1,6} +(.+?)\s*$")
+
+
+def _infer_chapters(lines: list[str]) -> list[tuple[int, int, str]]:
+    """Chapters whose number OCR lost (a big decorative numeral): chapter N is the heading just before the first
+    "N.x" section heading, within a few dozen lines. Numbers must run in order; at least two are needed."""
+    in_code, first_sec = False, {}
+    for i, line in enumerate(lines):
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+        m = None if in_code else _SECTION.match(line)
+        if m and int(m.group(1)) not in first_sec:
+            first_sec[int(m.group(1))] = i
+    found, last = [], -1
+    for n in sorted(first_sec):
+        at = first_sec[n]
+        if at <= last:
+            continue
+        cands = []
+        for i in range(at - 1, max(last, at - 150), -1):
+            h = _ANY_HEADING.match(lines[i])
+            if not h:
+                continue
+            t = h.group(1)
+            num = re.match(r"^(?:chapter\s+)?(\d{1,3})(?:[.:]?\s+)(\S.*)$", t, re.I)
+            if _SECTION.match(lines[i]) or (num and int(num.group(1)) != n):
+                break
+            if re.match(r"^(?:references?|bibliography|exercises|notes|summary|contents)$", t, re.I):
+                break
+            prev = next((lines[k].strip() for k in range(i - 1, -1, -1) if lines[k].strip()), "")
+            cands.append((i, num.group(2) if num else t, bool(_PAGE_LINE.match(prev)) or i == 0))
+        if cands:
+            # a chapter title opens a page: prefer the nearest heading at the top of a page
+            i, t, _ = next((c for c in cands if c[2]), cands[0])
+            found.append((i, n, t))
+            last = at
+    # printed labels are stronger evidence: "CHAPTER" / "3" / title, "Chapter 3" / title, "Lecture 3" / title
+    labelled: dict[int, tuple[int, int, str]] = {}
+    content = [k for k, l in enumerate(lines) if l.strip() and not _PAGE_LINE.match(l.strip()) and "pdf#page=" not in l]
+    for pos, k in enumerate(content):
+        t = re.sub(r"^#{1,6}\s+", "", lines[k].strip())
+        m = re.fullmatch(r"(?:chapter|lecture)\s+(\d{1,3})", t, re.I)
+        nxt = content[pos + 1:pos + 3]
+        if not m and re.fullmatch(r"chapter|lecture", t, re.I) and nxt and re.fullmatch(r"(?:#{1,6}\s+)?\d{1,3}", lines[nxt[0]].strip()):
+            m = re.search(r"\d+", lines[nxt[0]])
+            nxt = content[pos + 2:pos + 4]
+        if not m or not nxt:
+            continue
+        h = _ANY_HEADING.match(lines[nxt[0]])
+        if h and not _SECTION.match(lines[nxt[0]]):
+            labelled.setdefault(int(m.group(1) if m.lastindex else m.group(0)), (nxt[0], int(m.group(1) if m.lastindex else m.group(0)), h.group(1)))
+    if labelled:
+        merged = {f[1]: f for f in found}
+        merged.update(labelled)
+        found = [merged[n] for n in sorted(merged)]
+        found = [f for k, f in enumerate(found) if k == 0 or f[0] > found[k - 1][0]]
+    good = [f for k, f in enumerate(found) if k == 0 or f[1] > found[k - 1][1]]
+    return good if len(good) >= 2 else []
 
 
 def split_book(md: str, book: str) -> list[dict] | None:
@@ -84,7 +145,7 @@ def split_book(md: str, book: str) -> list[dict] | None:
     notes: list[dict] = []
     if cuts[0][0] > 0 and "\n".join(lines[:cuts[0][0]]).strip():
         notes.append({"title": "Front matter", "kind": "front", "chapter": None,
-                      "body": "\n".join(lines[:cuts[0][0]]).strip("\n")})
+                      "body": _demote_h1("\n".join(lines[:cuts[0][0]]).strip("\n"))})
     for k, (start, kind, n, title) in enumerate(cuts):
         end = cuts[k + 1][0] if k + 1 < len(cuts) else len(lines)
         body = "\n".join(lines[start + 1:end]).strip("\n")
@@ -158,6 +219,250 @@ def _shift_headings(body: str) -> str:
     return "\n".join(lines)
 
 
+_JUNK_TITLE = re.compile(r"^(?:[0-9a-f]{16,}(?:\.pdf)?|.*\.(?:pdf|tex|indd|docx?)|untitled|bookmark\s*\d*)$", re.I)
+_WRAPPER = re.compile(r"^(?:part|book|volume|vol\.|unit|module)\b|^[IVXLC]{1,6}(?:[.:]|\s)\s*\S", re.I)
+_DOTTED = re.compile(r"^(?:section\s+)?\d+\.\d+")
+# unnumbered bookmarks that belong to the chapter before them
+_ATTACH = re.compile(r"^(?:exercises?|problems?|notes|chapter notes|end ?notes|bibliographic(?:al)? (?:and historical )?notes|"
+                     r"further reading|summary|key (?:terms|points|takeaways)|questions|solutions?)\b(?: for .*)?$", re.I)
+_FRONT = re.compile(r"^(?:cover|front ?cover|back ?cover|authors?|contributors|title(?: page)?|half[ -]?title|copyright|dedication|epigraph|"
+                    r"(?:table of )?contents|brief contents|preface.*|foreword.*|acknowledge?ments?|about (?:this|the) .*|"
+                    r"(?:list of|frequently used) .*|notation.*|abbreviations|symbols|how to (?:use|read) this book|"
+                    r"praise for .*|other books.*|welcome|errata)$", re.I)
+_BACK = re.compile(r"^(?:references|bibliography|works cited|index|subject index|author index|glossary|"
+                   r"appendi(?:x|ces)\b.*|hints?(?: and solutions)? (?:to|for) .*|solutions to .*|answers to .*|"
+                   r"about the authors?|authors'? biograph(?:y|ies)|colophon|afterword|epilogue|endnotes)$", re.I)
+
+
+def _children(outline: list[dict]) -> list[list[int]]:
+    kids: list[list[int]] = [[] for _ in outline]
+    stack: list[int] = []
+    for k, e in enumerate(outline):
+        while stack and outline[stack[-1]]["level"] >= e["level"]:
+            stack.pop()
+        if stack:
+            kids[stack[-1]].append(k)
+        stack.append(k)
+    return kids
+
+
+def outline_cuts(outline: list[dict]) -> list[dict] | None:
+    """Chapter and back-matter cuts from the PDF's bookmarks, numbered or not.
+
+    Part-like bookmarks (Part I, II Linear Models, Core Material, or a single bookmark wrapping the whole book) are
+    expanded: their chapters are the units, and the Part's page opens its first chapter. Unnumbered bookmarks at
+    chapter level such as Exercises or Notes stay with the chapter before them. Leading front-matter bookmarks
+    (preface, contents, acknowledgements ...) are left out (they fall into the front-matter note); trailing
+    references, index and appendices become back-matter cuts. Chapters keep their bookmark numbers when the
+    bookmarks number them; otherwise "chapter" is None. None when fewer than two chapters are found."""
+    if not outline:
+        return None
+    outline = [e for e in outline if not _JUNK_TITLE.match(_outline_title(e["title"]))]
+    if not outline:
+        return None
+    kids = _children(outline)
+    title = lambda k: _outline_title(outline[k]["title"])
+
+    def chapterish(k: int) -> bool:          # could this bookmark be a chapter (not a section, not boilerplate)?
+        t = title(k)
+        return not _DOTTED.match(t) and (bool(OUTLINE_CHAPTER.match(t)) or bool(kids[k]))
+
+    def is_wrapper(k: int) -> bool:
+        c, t = kids[k], title(k)
+        if not c or OUTLINE_CHAPTER.match(t) or _DOTTED.match(t):
+            return False
+        if _WRAPPER.match(t):
+            return True
+        good = [j for j in c if chapterish(j) and not _ATTACH.match(title(j))]
+        if len(good) < 2 or len(good) < 0.6 * len(c) or not any(kids[j] for j in c) or _FRONT.match(t):
+            return False
+        if outline[c[0]]["page"] <= outline[k]["page"]:
+            return False                            # a chapter starts on its first section's page; a Part does not
+        pages = sorted(outline[j]["page"] for j in good)
+        gaps = sorted(b - a for a, b in zip(pages, pages[1:]))
+        return gaps[len(gaps) // 2] >= 8            # chapter-sized children, not the sections of one chapter
+
+    units: list[tuple[int, int]] = []         # (bookmark index, start page)
+
+    def walk(sibs: list[int], carry: int | None, generic: bool) -> None:
+        # a Part titled as such (Part I, II Linear Models) at any depth; an untitled grouping (Core Material) only
+        # once, and only when few siblings look like one (many of them means these are the chapters)
+        cand = [k for k in sibs if is_wrapper(k) and not _BACK.match(title(k))]
+        titled = {k for k in cand if _WRAPPER.match(title(k))}
+        untitled = len(cand) - len(titled)
+        # chapters beside the groupings: when plain chapters outnumber them, a "grouping" is a long chapter
+        plain = sum(1 for k in sibs if k not in cand and kids[k] and not _FRONT.match(title(k))
+                    and not _BACK.match(title(k)))
+        allow = generic and untitled <= 4 and untitled >= plain
+        for n, k in enumerate(sibs):
+            start = outline[k]["page"] if carry is None or n else min(carry, outline[k]["page"])
+            if k in titled or (allow and k in cand):
+                walk(kids[k], start, False)
+            else:
+                units.append((k, start))
+
+    roots = [k for k, e in enumerate(outline) if not any(k in c for c in kids)]
+    # one bookmark wrapping the whole book (the book's title, or a mislevelled first chapter): its children are the
+    # top level; it is a chapter of its own only when it has text before its first child
+    carry = None
+    if len(roots) == 1 and len(kids[roots[0]]) >= 2:
+        r = roots[0]
+        if not _FRONT.match(title(r)) and outline[kids[r][0]]["page"] > outline[r]["page"] + 1:
+            units.append((r, outline[r]["page"]))
+        else:
+            carry = outline[r]["page"]
+        roots = kids[r]
+    walk(roots, carry, True)
+    if len(units) < 2:
+        return None
+
+    # classify: front (leading), chapters, attached (Exercises after a chapter), back (trailing)
+    numbered = [bool(OUTLINE_CHAPTER.match(title(k))) for k, _ in units]
+    boiler = [bool(_FRONT.match(title(k)) or _BACK.match(title(k)) or _ATTACH.match(title(k))) for k, _ in units]
+    nums = [int(OUTLINE_CHAPTER.match(title(units[i][0])).group(1)) for i in range(len(units)) if numbered[i]]
+    any_kids = any(kids[k] for k, _ in units)
+    if len(nums) >= 2:
+        if not all(b > a for a, b in zip(nums, nums[1:])):
+            return None               # numbers out of order: these bookmarks are not a chapter list
+        lo = numbered.index(True)
+        hi = len(numbered) - 1 - numbered[::-1].index(True)
+        mains = [i for i in range(len(units)) if numbered[i] or (lo < i < hi and not boiler[i]
+                                                                  and (kids[units[i][0]] or not any_kids))]
+        use_numbers = True
+    else:
+        mains = [i for i in range(len(units)) if not boiler[i] and (kids[units[i][0]] or not any_kids)]
+        use_numbers = False
+        if len(mains) < 3:
+            return None               # two unnumbered "chapters" are more likely a title and a stray bookmark
+        keys = {_title_key(title(units[i][0])) for i in mains}
+        if len(keys) < len(mains) * 0.8:
+            return None               # repeated titles: not a chapter list
+    starts = sorted(units[i][1] for i in mains)
+    gaps = sorted(b - a for a, b in zip(starts, starts[1:]))
+    span = starts[-1] - starts[0]
+    if gaps and gaps[len(gaps) // 2] < (3 if use_numbers else 8) and span < 40:
+        return None                   # "chapters" a page or two apart: the sections of a paper, not a book
+    if not use_numbers and len(mains) >= 3 and gaps[-1] > 0.7 * span and gaps[-1] > 5 * gaps[0]:
+        return None                   # one "chapter" holds nearly the whole book: the nesting is broken
+    first, last = mains[0], mains[-1]
+    # Exercises / Notes right after the last chapter still belong to it
+    while last + 1 < len(units) and _ATTACH.match(title(units[last + 1][0])):
+        last += 1
+    mains_set = set(mains)
+    cuts: list[dict] = []
+    for i, (k, start) in enumerate(units):
+        t, e = title(k), outline[k]
+        if i < first:
+            continue                                            # front matter: everything before the first chapter
+        if i > last:
+            cuts.append({"kind": "back", "chapter": None, "title": t, "page": e["page"], "start": start,
+                         "match": e["title"]})
+        elif i in mains_set or not _ATTACH.match(t):
+            m = OUTLINE_CHAPTER.match(t)
+            chapter = int(m.group(1)) if (m and use_numbers) else None
+            cuts.append({"kind": "chapter", "chapter": chapter, "title": m.group(2).strip() if chapter else t,
+                         "page": e["page"], "start": start, "match": e["title"]})
+        # else: Exercises/Notes after a chapter stay in it
+    for n, c in enumerate([c for c in cuts if c["kind"] == "chapter"], 1):
+        c["seq"] = n                  # place in the whole book (a page selection converts only some chapters)
+    merged: list[dict] = []
+    for c in cuts:                    # "Appendices" > "Appendix A" on the same page is one note
+        if merged and c["kind"] == "back" and merged[-1]["kind"] == "back" and merged[-1]["start"] == c["start"]:
+            continue
+        merged.append(c)
+    return merged if sum(1 for c in merged if c["kind"] == "chapter") >= 2 else None
+
+
+_LABEL = re.compile(r"^(?:#{1,6}\s+)?(?:(?:chapter|lecture|appendix|part)(?:\s+[\dA-Z]{1,4})?\.?|\d{1,3}|[A-Z])\s*$", re.I)
+
+
+def _dup_key(text: str) -> str:
+    t = re.sub(r"^#{1,6}\s+", "", text.strip())
+    t = re.sub(r"^(?:lecture|chapter|appendix)\s+[\dA-Z]{1,4}[.:]?\s*", "", t, flags=re.I)
+    return _title_key(t)
+
+
+def _drop_repeated_title(body: list[str], title: str) -> list[str]:
+    """The note's H1 is the title: a running header or a "Lecture 21. Pivoting" line repeating it at the top goes."""
+    want, seen = _dup_key(title), 0
+    if not want:
+        return body
+    out = list(body)
+    for k, line in enumerate(body):
+        t = line.strip()
+        if not t or _PAGE_LINE.match(t) or "pdf#page=" in t:
+            continue
+        seen += 1
+        if seen > 6:
+            break
+        if len(t) <= 160 and _dup_key(t) == want:
+            out[k] = None
+    return [l for l in out if l is not None]
+
+
+def _section_numbers(starts: list, lines: list[str]) -> None:
+    """Unnumbered bookmarks: a chapter whose sections are numbered "5.1", "5.2" is chapter 5. A chapter without
+    numbered sections takes the number before the next one. Used only when the numbers run in order."""
+    todo = [(n, c) for n, (_, c) in enumerate(starts) if c["kind"] == "chapter" and c["chapter"] is None]
+    if not todo:
+        return
+    found: dict[int, int] = {}
+    for n, c in todo:
+        i = starts[n][0]
+        end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
+        for line in lines[i:end]:
+            m = re.match(r"^#{1,6} +(\d{1,3})\.\d{1,2}\b", line)
+            if m:
+                found[n] = int(m.group(1))
+                break
+    if len(found) < max(1, len(todo) // 2):
+        return
+    # the printed number minus the chapter's place among the bookmarks must be the same for all of them
+    offsets = {found[n] - c["seq"] for n, c in todo if n in found and c.get("seq")}
+    if len(offsets) == 1:
+        off = offsets.pop()
+        for n, c in todo:
+            if c.get("seq") and c["seq"] + off >= 0:
+                c["chapter"] = c["seq"] + off
+        return
+    seq = [found[n] for n, _ in todo if n in found]
+    if all(b > a for a, b in zip(seq, seq[1:])):
+        for n, c in todo:
+            if n in found:
+                c["chapter"] = found[n]
+
+
+def _drop_bare_number(body: list[str], n: int) -> list[str]:
+    seen = 0
+    for k, line in enumerate(body):
+        t = line.strip()
+        if not t or _PAGE_LINE.match(t) or "pdf#page=" in t:
+            continue
+        seen += 1
+        if re.fullmatch(rf"(?:#{{1,6}}\s+)?(?:chapter\s+)?{n}", t, re.I):
+            return body[:k] + body[k + 1:]
+        if seen >= 4:
+            break
+    return body
+
+
+def _demote_h1(body: str) -> str:
+    """The note's title is its only H1: a level-1 heading left in the body (a Part title) moves down one level, and
+    the headings below it with it."""
+    lines, in_code, heads = body.split("\n"), False, []
+    for i, line in enumerate(lines):
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+        elif not in_code and re.match(r"^#{1,6} \S", line):
+            heads.append(i)
+    if not any(lines[i].startswith("# ") for i in heads):
+        return body
+    for i in heads:
+        if not lines[i].startswith("######"):
+            lines[i] = "#" + lines[i]
+    return "\n".join(lines)
+
+
 def split_book_outline(md: str, book: str, outline: list[dict]) -> list[dict] | None:
     """Cut a book note (with its page markers) at the PDF's own chapter bookmarks. None when the bookmarks have no
     numbered chapters or fewer than two of them fall in the converted pages.
@@ -166,10 +471,9 @@ def split_book_outline(md: str, book: str, outline: list[dict]) -> list[dict] | 
     heading when that page has one. Unnumbered bookmarks at chapter level stay with the chapter before them
     (e.g. Exercises); before the first chapter they are front matter, after the last one back matter (References,
     Index, appendices). Nothing is dropped except the matched chapter heading lines."""
-    found = _outline_chapters(outline or [])
-    if not found:
+    cuts = outline_cuts(outline or [])
+    if not cuts:
         return None
-    level, chapter_idx = found
     lines = md.split("\n")
     page_at: list[tuple[int, int]] = []                     # (line, page) of every page marker, in order
     in_code = False
@@ -181,30 +485,6 @@ def split_book_outline(md: str, book: str, outline: list[dict]) -> list[dict] | 
             page_at.append((i, int(m.group(1))))
     if not page_at:
         return None
-
-    last_ch = chapter_idx[-1]
-    cuts: list[dict] = []
-    for k, e in enumerate(outline):
-        if k in chapter_idx:
-            m = OUTLINE_CHAPTER.match(_outline_title(e["title"]))
-            start = e["page"]
-            # a Part (or other wrapper) bookmark right before the chapter: its title page opens the chapter
-            j, below = k - 1, level
-            while j >= 0 and outline[j]["level"] < below:       # only the chapter's direct ancestors
-                start, below = min(start, outline[j]["page"]), outline[j]["level"]
-                j -= 1
-            cuts.append({"kind": "chapter", "chapter": int(m.group(1)), "title": m.group(2).strip(),
-                         "page": e["page"], "start": start, "match": e["title"]})
-        elif k > last_ch and e["level"] <= level:
-            cuts.append({"kind": "back", "chapter": None, "title": _outline_title(e["title"]),
-                         "page": e["page"], "start": e["page"], "match": e["title"]})
-    # a back entry nested in a back wrapper on the same page ("Appendices" > "Appendix A") is one note
-    merged: list[dict] = []
-    for c in cuts:
-        if merged and c["kind"] == "back" and merged[-1]["kind"] == "back" and merged[-1]["start"] == c["start"]:
-            continue
-        merged.append(c)
-    cuts = merged
 
     def line_for(c: dict, upto: int | None) -> int | None:
         """First line of the cut: the marker of its start page (or the next converted page before the following
@@ -241,8 +521,32 @@ def split_book_outline(md: str, book: str, outline: list[dict]) -> list[dict] | 
                 if got and any(got == w or (h and len(w) >= 12 and difflib.SequenceMatcher(None, got, w).ratio() > .9)
                                for w in wants):
                     c["heading_line"] = i
+                    num = re.match(r"^(?:chapter\s+)?(\d{1,3})(?![.\d])", (h.group(1) if h else text).strip(), re.I)
+                    if num:
+                        c["ocr_number"] = int(num.group(1))
+                    else:                       # the number on a line of its own next to the title ("1", "Chapter 1")
+                        near = [k for k in range(max(0, i - 6), min(len(lines), i + 7))
+                                if k != i and lines[k].strip() and not _PAGE_LINE.match(lines[k])
+                                and "pdf#page=" not in lines[k]]
+                        near = sorted(near, key=lambda k: abs(k - i))[:3]
+                        for k in near:
+                            bare = re.match(r"^(?:#{1,6}\s+)?(?:chapter\s+)?(\d{1,3})\s*$", lines[k].strip(), re.I)
+                            if bare:
+                                c["ocr_number"], c["number_line"] = int(bare.group(1)), k
+                                break
+                    # labels printed above the title ("Lecture 1", "CHAPTER" / "3", "Appendix A") open the chapter
+                    top, labels = i, []
+                    for k in range(i - 1, max(i0, i - 8), -1):
+                        t = lines[k].strip()
+                        if not t or "pdf#page=" in t:
+                            continue
+                        if _PAGE_LINE.match(t) or not _LABEL.match(t):
+                            break
+                        top = k
+                        labels.append(k)
+                    c["label_lines"] = labels
                     # a Part page before the chapter page opens the chapter; otherwise cut at the title itself
-                    return i0 if p0 < c["page"] else i
+                    return i0 if p0 < c["page"] else top
         return i0
 
     starts: list[tuple[int, dict]] = []
@@ -254,23 +558,38 @@ def split_book_outline(md: str, book: str, outline: list[dict]) -> list[dict] | 
     if sum(1 for _, c in starts if c["kind"] == "chapter") < 2:
         return None
 
+    # unnumbered bookmarks: take the chapter numbers printed in the headings when they run in order
+    ocr = [c.get("ocr_number") for _, c in starts if c["kind"] == "chapter" and c["chapter"] is None]
+    if ocr and all(x is not None for x in ocr) and all(b > a for a, b in zip(ocr, ocr[1:])):
+        for _, c in starts:
+            if c["kind"] == "chapter" and c["chapter"] is None:
+                c["chapter"] = c["ocr_number"]
+    _section_numbers(starts, lines)
     notes: list[dict] = []
     head = "\n".join(lines[:starts[0][0]])
     if strip_page_markers(head + "\n").strip():
-        notes.append({"title": "Front matter", "kind": "front", "chapter": None, "body": head.strip("\n")})
+        notes.append({"title": "Front matter", "kind": "front", "chapter": None, "body": _demote_h1(head.strip("\n"))})
     for n, (i, c) in enumerate(starts):
         end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
-        body = [line for k, line in enumerate(lines[i:end], i) if k != c.get("heading_line")]
-        notes.append({"title": c["title"], "kind": c["kind"], "chapter": c["chapter"],
-                      "body": _shift_headings("\n".join(body).strip("\n"))})
-    width = max(2, len(str(max(c["chapter"] for _, c in starts if c["chapter"]))))
+        drop = {c.get("heading_line"), c.get("number_line") if c["chapter"] is not None else None,
+                *c.get("label_lines", [])}
+        body = [line for k, line in enumerate(lines[i:end], i) if k not in drop]
+        if c["chapter"] is not None:          # a bare chapter number left near the top
+            body = _drop_bare_number(body, c["chapter"])
+        body = _drop_repeated_title(body, c["title"])
+        if c["kind"] == "back" and c["title"].islower():
+            c["title"] = c["title"][:1].upper() + c["title"][1:]
+        notes.append({"title": c["title"], "kind": c["kind"], "chapter": c["chapter"], "seq": c.get("seq"),
+                      "body": _demote_h1(_shift_headings("\n".join(body).strip("\n")))})
+    width = max(2, len(str(max([c["chapter"] or 0 for _, c in starts] + [len(starts)]))))
     used: set[str] = set()
-    back_no = 90
+    back_no, seq = 90, 0
     for note in notes:
         if note["kind"] == "front":
             stem = "00 Front matter"
         elif note["kind"] == "chapter":
-            stem = f"{note['chapter']:0{width}d} {safe_name(note['title'])}"
+            seq = note.get("seq") or seq + 1
+            stem = f"{(note['chapter'] if note['chapter'] is not None else seq):0{width}d} {safe_name(note['title'])}"
         else:
             stem = f"{back_no} {safe_name(note['title'])}"
             back_no += 1

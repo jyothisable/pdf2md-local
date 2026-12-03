@@ -341,6 +341,24 @@ class SplitTests(unittest.TestCase):
         notes = m.split_book("# 2 Starts at two\n\na\n\n# 3 x\n\nb\n", "B")    # e.g. --pages from chapter 2
         self.assertEqual([n["file"] for n in notes], ["02 Starts at two", "03 x"])
 
+    def test_chapter_numbers_lost_by_ocr_are_inferred_from_sections(self):
+        # Computer Age Statistical Inference: big chapter numerals vanish; "## 2.1 ..." still says which chapter
+        md = ("# Algorithms and Inference\n\nIntro.\n\n## 1.1 A Regression Example\n\nx\n\n## 1.3 Notes\n\n"
+              "## Reference\n\n[1] Paper.\n\n## Frequentist Inference\n\nBefore.\n\n## 2.1 Frequentism\n\ny\n")
+        notes = m.split_book(md, "B")
+        self.assertEqual([n["file"] for n in notes], ["01 Algorithms and Inference", "02 Frequentist Inference"])
+        self.assertIn("[1] Paper.", notes[0]["body"])                # "Reference" is not mistaken for a chapter
+        self.assertIsNone(m.split_book("## Intro\n\n## 3.1 a\n\n## Later\n\n## 3.2 b\n", "B"))
+
+    def test_printed_chapter_labels(self):
+        # Speech and Language Processing: "CHAPTER" / "3" / title; an example sentence heading is not a chapter
+        md = ("CHAPTER\n\n1\n\n# Introduction\n\nA.\n\nCHAPTER\n\n2\n\n# Regular Expressions\n\nB.\n\n"
+              "## 2.1 Regex\n\nCHAPTER\n\n3\n\n### N-gram Language Models\n\nC.\n\n## Please turn your homework\n\n"
+              "## 3.1 N-grams\n")
+        notes = m.split_book(md, "B")
+        self.assertEqual([x["file"] for x in notes][-3:], ["01 Introduction", "02 Regular Expressions",
+                                                           "03 N-gram Language Models"])
+
     def test_level_two_chapters_when_no_level_one_sequence(self):
         md = "# Part I Foundations\n\n## 1 Intro\n\n### 1.1 A\n\n## 2 Algebra\n\nb\n"
         notes = m.split_book(md, "B")

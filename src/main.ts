@@ -1341,7 +1341,7 @@ class Pdf2MdSettingTab extends PluginSettingTab {
 				.setValue(String(s.paddleScale)).onChange(async (v) => { s.paddleScale = Number(v); await save(); }));
 
 		new Setting(containerEl).setName("Output").setHeading();
-		new Setting(containerEl).setName("Split books into chapters").setDesc("Writes a folder with an index, front matter, one note per chapter and back matter. PDFs: at numbered chapter bookmarks or headings; e-books: at the table of contents. Otherwise one note is written.")
+		new Setting(containerEl).setName("Split books into chapters").setDesc("Writes a folder with an index, front matter, one note per chapter and back matter. PDFs: at the chapter bookmarks or chapter headings; e-books: at the table of contents. Otherwise one note is written.")
 			.addToggle((t) => t.setValue(s.splitChapters).onChange(async (v) => { s.splitChapters = v; await save(); }));
 		new Setting(containerEl).setName("Output folder").setDesc("Vault-relative folder. Empty = next to the PDF.")
 			.addText((t) => t.setPlaceholder("e.g. Imports").setValue(s.outputFolder).onChange(async (v) => { s.outputFolder = v; await save(); }));

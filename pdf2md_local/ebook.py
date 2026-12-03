@@ -64,7 +64,8 @@ BOILERPLATE = re.compile(
     r"^(?:cover|front ?cover|back ?cover|title ?page|titlepage|half[ -]?title(?: ?page)?|halftitlepage|imprint|"
     r"copyright(?: page)?|uncopyright|colophon|dedication|epigraphs?|(?:table of )?contents|toc|"
     r"list of (?:illustrations|figures|tables|abbreviations)|about (?:this|the) (?:e-?book|edition|publisher)|"
-    r"also by .*|other books by .*|praise for .*|frontispiece|landmarks)$", re.I)
+    r"also by .*|other books by .*|praise for .*|frontispiece|landmarks|reviews?|imprints? page|brief contents|"
+    r"welcome|series page|copyright notice)$", re.I)
 BACK = re.compile(r"^(?:index|bibliography|references|works cited|glossary|endnotes|notes|footnotes|"
                   r"appendix(?:es)?\b.*|appendices|about the authors?|acknowledg(?:e)?ments)$", re.I)
 WRAPPER_TITLE = re.compile(r"^(?:part|book|volume|vol\.|section)\b", re.I)
@@ -413,6 +414,30 @@ def _raw_inline_html(text: str) -> str:
     return _RAW_SPAN.sub("", text)
 
 
+_WRAP_TAG = re.compile(r"</?(?:div|figure|figcaption|section|article|aside|header|footer|main|nav|center|"
+                       r"p|blockquote)\b[^>]*>", re.I)
+_RAW_H = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1>", re.I | re.S)
+_EMPH_HEADING = re.compile(r"^(#{1,6} +)(\*{1,3}|_{1,3})(?=\S)(.+?)(?<=\S)\2([ \t]*(?:\^[\w-]+|PDF2MD\w+)?)[ \t]*$", re.M)
+
+
+def _unwrap_blocks(text: str) -> str:
+    """Block HTML that Pandoc keeps for its attributes (<figure>, <div class=...>, <h6 id=...> captions): Obsidian
+    does not render Markdown or embeds inside an HTML block, so the wrappers go and the content stays."""
+    tables: list[str] = []
+
+    def keep(m: re.Match) -> str:               # an HTML table stays exactly as it is (no blank lines inside)
+        tables.append(m.group(0))
+        return f"\x00T{len(tables) - 1}\x00"
+
+    text = re.sub(r"<table\b.*?</table>", keep, text, flags=re.S | re.I)
+    text = _RAW_H.sub(lambda m: "\n\n" + re.sub(r"\s+", " ", m.group(2)).strip() + "\n\n", text)
+    text = _WRAP_TAG.sub("\n", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = re.sub(r"\x00T(\d+)\x00", lambda m: tables[int(m.group(1))], text)
+    return _EMPH_HEADING.sub(r"\1\3\4", text)
+
+
 def _outside_code(md: str, fn) -> str:
     parts, last, out = [], 0, []
     for m in re.finditer(r"^([ \t]*)(`{3,}|~{3,}).*?^\1\2[ \t]*$", md, flags=re.S | re.M):
@@ -432,6 +457,7 @@ def finish_document(md: str, k: int, assets: set[str]) -> str:
         (c.lstrip(".") for c in m.group(2).split() if c.startswith(".") and c != ".sourceCode"), ""), md, flags=re.M)
     md = re.sub(r"^([ \t]*(?:`{3,}|~{3,})) +(\w[\w+#.-]*)[ \t]*$", r"\1\2", md, flags=re.M)
     md = _outside_code(md, _raw_inline_html)
+    md = _outside_code(md, _unwrap_blocks)
     # "1.  TOKEN" + blank + indented paragraph (an id on <li>): the paragraph joins its list marker
     md = re.sub(r"^([ \t]*(?:\d+[.)]|[-*+])[ \t]+)((?:PDF2MD(?:ID|TOC)\d+Z)+)[ \t]*\n[ \t]*\n[ \t]+(\S[^\n]*)$",
                 r"\1\2\3", md, flags=re.M)
@@ -495,9 +521,13 @@ def _units(toc: list[dict], pos: dict[int, int], lines: list[str]) -> list[tuple
             c = [j for j in kids(i) if j in pos]
             below = {toc[j]["doc"] for j in subtree(i) if j in pos}
             sections = sum(1 for j in c if re.match(r"^\d+\.\d+", toc[j]["title"]))
-            if c and sections * 2 < len(c) and (len(below - {toc[i]["doc"]}) >= 2 or WRAPPER_TITLE.match(toc[i]["title"])):
+            numbered_title = bool(OUTLINE_CHAPTER.match(_outline_title(toc[i]["title"])))
+            if c and sections * 2 < len(c) and not (numbered_title and not WRAPPER_TITLE.match(toc[i]["title"])) \
+                    and (len(below - {toc[i]["doc"]}) >= 2 or WRAPPER_TITLE.match(toc[i]["title"])):
                 first = pos[c[0]]
-                if first >= pos[i] and _text_between(lines, pos[i], first) < 1500:
+                # a titled Part may carry a page or two of introduction; it still opens its first chapter
+                limit = 8000 if WRAPPER_TITLE.match(toc[i]["title"]) else 1500
+                if first >= pos[i] and _text_between(lines, pos[i], first) < limit:
                     walk(c, start)
                     continue
             out.append((toc[i], start))
@@ -567,6 +597,41 @@ def _demote_h1(body: str) -> str:
     return "\n".join(lines)
 
 
+def _promote_toc_headings(lines: list[str], toc: list[dict], pos: dict[int, int | None],
+                          kept: list[tuple[dict, int]]) -> None:
+    """Some e-books (often MOBI/AZW3 through Calibre) style their section titles as plain or quoted paragraphs. A
+    contents entry whose title is the first text at its target becomes a heading, one level per level below its
+    chapter. Lines that already are headings are left alone."""
+    starts = [(start, e["level"]) for e, start in kept]
+    units = {id(e) for e, _ in kept}
+    for i, e in enumerate(toc):
+        p = pos.get(i)
+        if p is None or id(e) in units:
+            continue
+        owner = [lvl for st, lvl in starts if st <= p]
+        if not owner or e["level"] <= owner[-1]:
+            continue
+        want = _title_key(e["title"])
+        if not want:
+            continue
+        seen = 0
+        for j in range(p, min(len(lines), p + 40)):
+            line = lines[j]
+            if not line.strip() or DOC_LINE.match(line) or TOC_LINE.match(line) or not ID_TOKEN.sub("", line).strip():
+                continue
+            if re.match(r"^#{1,6} ", line):
+                break
+            toks = ID_TOKEN.findall(line)
+            text = re.sub(r"^(?:>[ \t]*)+", "", ID_TOKEN.sub("", line)).strip()
+            text = re.sub(r"^(\*{1,3}|_{1,3})(.+?)\1$", r"\2", text).strip()
+            if len(text) <= 200 and _title_key(text) == want:
+                lines[j] = "#" * min(6, 1 + e["level"] - owner[-1]) + " " + text + "".join(f"PDF2MDID{t}Z" for t in toks)
+                break
+            seen += 1
+            if seen >= 3:
+                break
+
+
 def split_ebook(md: str, toc: list[dict], book_title: str | None = None) -> list[dict] | None:
     """Notes cut at the contents entries: boilerplate before the first chapter is front matter, notes, index and
     appendices after the last chapter are back matter. None without at least two usable entries."""
@@ -605,13 +670,26 @@ def split_ebook(md: str, toc: list[dict], book_title: str | None = None) -> list
         main = [k for k, t in enumerate(titles) if not boiler(k) and not BACK.match(t)]
     if not main:
         return None
-    for k, t in enumerate(titles):
-        if k < main[0] and boiler(k):
-            kinds.append("front")
-        elif k > main[-1] and (BACK.match(t) or boiler(k)):
-            kinds.append("back")
-        else:
-            kinds.append("chapter")
+    num_at = {k: OUTLINE_CHAPTER.match(_outline_title(t)) for k, t in enumerate(titles)}
+    num_idx = [k for k in range(len(titles)) if num_at[k] and not boiler(k) and not BACK.match(titles[k])]
+    seq = [int(num_at[k].group(1)) for k in num_idx]
+    if len(seq) >= 2 and all(b > a for a, b in zip(seq, seq[1:])):
+        # a numbered book: before chapter 1 only Preface-like pages are notes, after the last chapter all is back
+        lo, hi = num_idx[0], num_idx[-1]
+        kinds = ["front" if k < lo and boiler(k) else "back" if k > hi else "chapter" for k in range(len(titles))]
+    else:
+        for k, t in enumerate(titles):
+            if k < main[0] and boiler(k):
+                kinds.append("front")
+            elif k > main[-1] and (BACK.match(t) or boiler(k)):
+                kinds.append("back")
+            else:
+                kinds.append("chapter")
+    # boilerplate after a Preface (Contents, Acknowledgments page ...) joins the note before it
+    first_other = next((k for k, kd in enumerate(kinds) if kd != "front"), len(kinds))
+    keep = [k for k in range(len(kept)) if not (kinds[k] == "front" and k > first_other)]
+    kept, kinds, sizes = [kept[k] for k in keep], [kinds[k] for k in keep], [sizes[k] for k in keep]
+    titles = [e["title"] for e, _ in kept]
     # a near-empty page between chapters (a Part title) opens the next chapter instead of being a note
     merged_kept, merged_kinds, carry = [], [], None
     for k, (e, start) in enumerate(kept):
@@ -629,12 +707,14 @@ def split_ebook(md: str, toc: list[dict], book_title: str | None = None) -> list
     # numbered when at least two chapters carry increasing numbers; unnumbered ones keep their place around them
     numbered = len(seq_nums) >= 2 and all(b > a for a, b in zip(seq_nums, seq_nums[1:]))
 
+    _promote_toc_headings(lines, toc, pos, kept)
     notes: list[dict] = []
     first_main = next(k for k, kd in enumerate(kinds) if kd != "front")
     head_end = kept[first_main][1]
     head = "\n".join(lines[:head_end])
     if strip_page_markers(head + "\n").strip():
-        notes.append({"title": "Front matter", "kind": "front", "chapter": None, "body": head.strip("\n")})
+        notes.append({"title": "Front matter", "kind": "front", "chapter": None,
+                      "body": _demote_h1(head.strip("\n"))})
     for k in range(first_main, len(kept)):
         e, start = kept[k]
         end = kept[k + 1][1] if k + 1 < len(kept) else len(lines)
@@ -939,7 +1019,7 @@ def _convert_epub(a, src, book, pandoc, tmp, flavor, plain, callouts_on, cross_o
     pieces = []
     for k, md in enumerate(results):
         pieces.append(DOC_MARK.format(k) + "\n\n" + finish_document(md, k, assets_set).strip("\n"))
-    md = normalize_math(_resolve_relative_links("\n\n".join(pieces), docs) + "\n")
+    md = _normalize_math_keep_escapes(_resolve_relative_links("\n\n".join(pieces), docs) + "\n")
     issues = validate_document(strip_page_markers(_strip_tokens(md)))
     print(f"[3/4] math check: {len(issues)} problem(s)", flush=True)
     for ln, why, snip in issues[:20]:
@@ -1058,6 +1138,25 @@ def _convert_epub(a, src, book, pandoc, tmp, flavor, plain, callouts_on, cross_o
         "formula_images": [], "math_warnings": math_warnings, "cache_kept": False, "callouts": n_callouts,
         "cross_links": n_links, "pdf_links": 0, "url_links": 0, "book_links": n_internal,
     }, ensure_ascii=True), flush=True)
+
+
+_ESCAPES = {"\\[": "\x00LB\x00", "\\]": "\x00RB\x00", "\\(": "\x00LP\x00", "\\)": "\x00RP\x00"}
+
+
+def _normalize_math_keep_escapes(md: str) -> str:
+    """Pandoc writes maths as $...$ and escapes literal brackets and parentheses (\\[0, 1\\]); only the dollars are
+    maths here, so the escapes are kept out of normalize_math's \\[...\\] and \\(...\\) handling."""
+    def protect(text: str) -> str:
+        # inside $...$ the escapes are LaTeX (\\left\\[ ...): leave maths spans alone
+        parts = re.split(r"(\$\$.*?\$\$|(?<!\\)\$[^$\n]+?(?<!\\)\$)", text, flags=re.S)
+        for n in range(0, len(parts), 2):
+            for a, b in _ESCAPES.items():
+                parts[n] = parts[n].replace(a, b)
+        return "".join(parts)
+    out = normalize_math(_outside_code(md, protect))
+    for a, b in _ESCAPES.items():
+        out = out.replace(b, a)
+    return out
 
 
 def _strip_tokens(md: str) -> str:

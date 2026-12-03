@@ -55,6 +55,7 @@ class Env:
              mock.patch.object(m, "page_count", lambda p: self.pages), \
              mock.patch.object(m, "run_backup", self.fake_backup), \
              mock.patch.object(m, "CACHE_ROOT", self.d / "cache"), \
+             mock.patch.object(m, "SHORT_DOCUMENT_PAGES", getattr(self, "short_pages", 0)), \
              contextlib.redirect_stdout(self.out):
             m.main(argv)
         return self
@@ -156,6 +157,15 @@ class FlavorTests(unittest.TestCase):
 
 
 class SplitTests(unittest.TestCase):
+    def test_short_documents_stay_one_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = Env(d, pages=12, md=BOOK)
+            env.short_pages = 40
+            env.run([make_pdf(d, "Paper.pdf"), "--split-chapters", "--no-backup"])
+            self.assertIn("stays one note", env.out.getvalue())
+            self.assertTrue((Path(d) / "Paper.md").is_file())
+            self.assertFalse((Path(d) / "Paper").exists())
+
     def test_split_run_writes_a_folder_and_no_single_note(self):
         with tempfile.TemporaryDirectory() as d:
             Env(d, pages=10, md=BOOK.split("---\n", 1)[1]).run([make_pdf(d, "My Book.pdf"), "--split-chapters", "--flavor", "obsidian"])

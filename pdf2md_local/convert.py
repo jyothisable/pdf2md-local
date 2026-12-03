@@ -103,6 +103,9 @@ def reread_failed(md: str, st: dict, failed: list[int], convert_fn) -> tuple[str
     return md, st, sorted(set(int(x) for x in FAILED_MARKER.findall(md)))
 
 
+SHORT_DOCUMENT_PAGES = 40        # shorter PDFs (papers) are not split into chapter notes
+
+
 def convert_pdf(a: argparse.Namespace, pdf: Path) -> None:
     """Convert one PDF according to the parsed arguments."""
     batch_pages = a.pages_per_batch if a.pages_per_batch is not None else PADDLE_PAGES_PER_BATCH
@@ -247,9 +250,12 @@ def _convert_locked(a, pdf, cache, cache_dir, out, assets, total, sel, spec, bat
         print(f"  ... {len(issues) - 20} more")
 
     date = dt.date.today().isoformat()
-    notes = split_book_paged(marked, pdf.stem, True, outline) if a.split_chapters else None
-    if a.split_chapters and not notes:
-        print("warning: no chapters found (no numbered chapter bookmarks or headings); writing a single note instead")
+    short = bool(total) and total < SHORT_DOCUMENT_PAGES
+    notes = split_book_paged(marked, pdf.stem, True, outline) if a.split_chapters and not short else None
+    if a.split_chapters and short:
+        print(f"note: {total} pages: a paper or short document stays one note")
+    elif a.split_chapters and not notes:
+        print("warning: no chapters found (no chapter bookmarks or chapter headings); writing a single note instead")
     folder = unique_dir(out.with_suffix("")) if notes else None
     if folder:
         assets = folder / "assets"
@@ -404,7 +410,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pages", help="convert only these pages, e.g. 10-40 or 10-40,60-80,95 (1-based, inclusive)")
     ap.add_argument("--split-chapters", action="store_true",
                     help="write a folder of notes (contents, front matter, one note per chapter, back matter) "
-                         "instead of one big note; PDFs: at numbered chapter bookmarks or headings; e-books: at the "
+                         "instead of one big note; PDFs: at the chapter bookmarks or chapter headings; e-books: at the "
                          "table of contents")
     ap.add_argument("--backup-command", default=os.environ.get("PDF2MD_BACKUP_COMMAND"),
                     help="command to run before writing into an Obsidian vault (default: $PDF2MD_BACKUP_COMMAND, none)")
