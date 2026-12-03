@@ -215,6 +215,14 @@ export default class Pdf2MdPlugin extends Plugin {
 							.setIcon("list-checks")
 							.onClick(() => void this.chooseChapters(file)),
 					);
+				} else if (file instanceof TFile && file.extension.toLowerCase() === "md") {
+					// an existing Markdown book or long note: every finishing step, no conversion
+					menu.addItem((item) =>
+						item
+							.setTitle("Split into chapter notes")
+							.setIcon("list-tree")
+							.onClick(() => void this.convertFiles([file])),
+					);
 				} else if (isEbook(file)) {
 					menu.addItem((item) =>
 						item

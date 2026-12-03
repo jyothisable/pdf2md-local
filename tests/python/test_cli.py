@@ -217,7 +217,7 @@ class BatchTests(unittest.TestCase):
             self.assertIn("folder", str(cm.exception.code))
             with self.assertRaises(SystemExit) as cm:
                 Env(d).run([a, str(Path(d) / "missing.pdf")])
-            self.assertIn("not a PDF or e-book", str(cm.exception.code))
+            self.assertIn("not a PDF, e-book", str(cm.exception.code))
 
 
 class BackupHookTests(unittest.TestCase):

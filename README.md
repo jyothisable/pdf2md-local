@@ -29,6 +29,8 @@ equations, figures, tables, headings, and whole books split into linked chapter 
 - Clean notes: the internal per-page comments are removed after heading repair (`--page-markers` keeps them).
 - Only new files are written; existing notes and source PDFs are never overwritten.
 - **E-books** (see [E-books](#e-books)): read directly with Pandoc, no model or GPU, in seconds.
+- **Markdown notes** (see [Markdown notes](#markdown-notes)): every step except the conversion, for books you
+  already have as Markdown.
 
 **Model:** PaddleOCR-VL-1.6 served by llama.cpp, with the recommended **2.5 Balanced** page resolution. The tested
 setup used about **3 GB VRAM** on a **16 GB GPU**; an 8 GB card is expected to fit but is untested.
@@ -48,7 +50,7 @@ llama.cpp: build it yourself. Details, other platforms, update, uninstall and tr
 [docs/install.md](docs/install.md).
 
 ```bash
-uv tool install git+https://github.com/jyothisable/pdf2md-local@0.8.1   # the pdf2md command (a fixed release)
+uv tool install git+https://github.com/jyothisable/pdf2md-local@0.9.0   # the pdf2md command (a fixed release)
 pdf2md setup       # once: worker environment, model, and a prebuilt llama.cpp (llama-server) if you have none
 pdf2md selftest    # converts a bundled 2-page sample and checks the result
 ```
@@ -97,7 +99,7 @@ newer. MOBI, AZW3 and FB2 are first turned into EPUB with [Calibre](https://cali
 ```bash
 pdf2md book.epub --split-chapters              # same options and output layout as for PDFs
 pdf2md kindle-book.azw3 -o out/                # needs Calibre's ebook-convert
-uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.8.1"   # bundles Pandoc (about 150 MB)
+uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.9.0"   # bundles Pandoc (about 150 MB)
 ```
 
 - **Chapters come from the book's table of contents.** A half-title or Part entry that only wraps chapters opens its
@@ -111,6 +113,20 @@ uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisabl
 - `pdf2md check` shows whether Pandoc and Calibre are found (`$PDF2MD_PANDOC` and `$PDF2MD_EBOOK_CONVERT` override).
 - The archive is treated as untrusted: nothing is extracted by its own paths, sizes are limited and Pandoc runs with
   `--sandbox`.
+
+## Markdown notes
+
+`pdf2md book.md --split-chapters` runs every finishing step on a note that already is Markdown (a book converted
+elsewhere, a long guide): chapter notes at its shallowest repeated heading level (a lone title heading above them is
+left out), a contents note with Previous / Contents / Next links, front and back matter, callouts and cross-reference
+links when enabled, footnotes moved to the chapter citing them, and the maths check. It needs no model and no Pandoc.
+
+- **Links keep working:** `[[#Heading]]`, `[[#Chapter#Section]]`, `[[#^block]]` and `[text](#anchor)` links point
+  at the note that now holds their target.
+- **Nothing is rewritten that already works:** maths is only checked, never changed; embeds keep their names (the
+  images stay where they are); the source note is never modified, and the source's frontmatter (authors, source,
+  licence ...) is kept in `00 Index.md`.
+- Plugin: right-click a Markdown note → **Split into chapter notes**.
 
 ## Obsidian plugin
 

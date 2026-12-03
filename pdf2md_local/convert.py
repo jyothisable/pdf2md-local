@@ -379,7 +379,8 @@ def main(argv: list[str] | None = None) -> None:
         "chapters). PDFs: first run `pdf2md setup` once; `pdf2md check` verifies it; `pdf2md serve` starts the model "
         "server. E-books (EPUB; MOBI, AZW3 and FB2 through Calibre) need only Pandoc: no model, no GPU.")
     ap.add_argument("pdf", type=Path, nargs="+", metavar="file",
-                    help="one or more PDFs or e-books (.epub, .mobi, .azw3, .fb2), converted one after another")
+                    help="one or more PDFs, e-books (.epub, .mobi, .azw3, .fb2) or Markdown notes (.md: every step except the "
+                         "conversion: chapter notes, contents, maths check, callouts, links), one after another")
     ap.add_argument("-o", "--out", type=Path, help="output .md path or directory (default: next to the PDF)")
     ap.add_argument("--flavor", choices=FLAVORS, default="auto",
                     help="plain = standard Markdown links and images; obsidian = wikilinks and ![[embeds]]; "
@@ -424,10 +425,11 @@ def main(argv: list[str] | None = None) -> None:
         ap.error("--paddle-scale must be between 1 and 4")
 
     from pdf2md_local.ebook import EBOOK_SUFFIXES, convert_ebook
+    from pdf2md_local.markdown_input import MARKDOWN_SUFFIXES, convert_markdown
     pdfs = [p.expanduser().resolve() for p in a.pdf]
-    bad = [str(p) for p in pdfs if not p.is_file() or p.suffix.lower() not in {".pdf"} | EBOOK_SUFFIXES]
+    bad = [str(p) for p in pdfs if not p.is_file() or p.suffix.lower() not in {".pdf"} | EBOOK_SUFFIXES | MARKDOWN_SUFFIXES]
     if bad:
-        sys.exit("error: not a PDF or e-book (EPUB, MOBI, AZW3, FB2) file: " + ", ".join(bad))
+        sys.exit("error: not a PDF, e-book (EPUB, MOBI, AZW3, FB2) or Markdown file: " + ", ".join(bad))
     if len(pdfs) > 1 and a.out and a.out.suffix.lower() == ".md":
         sys.exit("error: with several files, -o must be a folder, not a .md file")
     failures: list[str] = []
@@ -437,6 +439,8 @@ def main(argv: list[str] | None = None) -> None:
         try:
             if pdf.suffix.lower() in EBOOK_SUFFIXES:
                 convert_ebook(a, pdf)
+            elif pdf.suffix.lower() in MARKDOWN_SUFFIXES:
+                convert_markdown(a, pdf)
             else:
                 convert_pdf(a, pdf)
         except SystemExit as e:       # one bad PDF must not stop the rest of a batch

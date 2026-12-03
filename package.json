@@ -1,6 +1,6 @@
 {
 	"name": "pdf2md-local",
-	"version": "0.8.1",
+	"version": "0.9.0",
 	"description": "Local PDF and e-book to Markdown for maths and science, with an Obsidian plugin.",
 	"main": "main.js",
 	"scripts": {

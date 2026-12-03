@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- **Markdown notes:** `pdf2md note.md` runs every finishing step without the conversion: chapter notes at the shallowest repeated heading level, contents note and navigation, front/back matter, callouts, cross-reference links, footnotes moved to the chapter that cites them, maths check. Links to headings (also `[[#Chapter#Section]]` paths and `[text](#anchor)`) and block ids are retargeted to the note that now holds them; maths and embeds are left exactly as written; the source note is never modified and its frontmatter is kept in the index. Plugin: **Split into chapter notes** on a Markdown note.
+- E-books and Markdown: Citing, Contributing, License and Changelog sections after the last chapter are back matter.
+
 ## 0.8.1
 
 Tested on samples of 35 PDFs and 6 e-books.

@@ -67,7 +67,8 @@ BOILERPLATE = re.compile(
     r"also by .*|other books by .*|praise for .*|frontispiece|landmarks|reviews?|imprints? page|brief contents|"
     r"welcome|series page|copyright notice)$", re.I)
 BACK = re.compile(r"^(?:index|bibliography|references|works cited|glossary|endnotes|notes|footnotes|"
-                  r"appendix(?:es)?\b.*|appendices|about the authors?|acknowledg(?:e)?ments)$", re.I)
+                  r"appendix(?:es)?\b.*|appendices|about the authors?|acknowledg(?:e)?ments|citing|citation|how to cite|"
+                  r"contributing|licen[cs]e|changelog|further reading|references and further reading)$", re.I)
 WRAPPER_TITLE = re.compile(r"^(?:part|book|volume|vol\.|section)\b", re.I)
 
 
