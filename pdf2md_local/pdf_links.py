@@ -720,6 +720,8 @@ def apply_links(notes: list[dict], links: dict, plain: bool, registry: dict | No
             (ni, ln, s, e), (stem, frag) = picked
             raw = note_lines[ni][ln]
             label = raw[s:e]
+            if not label.strip() or any(s < e2 and s2 < e for s2, e2 in consumed.get((ni, ln), [])):
+                continue                     # nothing to click, or overlapping a link already made on this line
             here = files[ni]
             if plain:
                 ident_only = frag.lstrip("^")
@@ -737,8 +739,12 @@ def apply_links(notes: list[dict], links: dict, plain: bool, registry: dict | No
     # --- apply: inline replacements first (never shift line numbers), then new block ids ------------------------
     for (ni, ln), reps in edits.items():
         line = note_lines[ni][ln]
+        last_start = len(line) + 1
         for s, e, rep in sorted(reps, reverse=True):
+            if e > last_start:               # overlaps the replacement to its right: would nest links
+                continue
             line = line[:s] + rep + line[e:]
+            last_start = s
         note_lines[ni][ln] = line
     anchors: dict[int, list[tuple[int, str, int]]] = {}
     for (ni, st), (ident, last) in new_ids.items():

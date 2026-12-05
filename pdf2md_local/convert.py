@@ -59,7 +59,8 @@ from pdf2md_local.outline import (  # noqa: F401
 from pdf2md_local.notes import (  # noqa: F401
     AMP_ENTITY, BACK_HEADING, CHAPTER_H1, PAGE_MARKER, UNSAFE_NAME, clean_paddle_markdown, find_chapters,
     FAILED_MARKER, failed_marker, html_table_to_md, note_index_for_page, render_index, render_note, safe_name, split_book,
-    split_book_paged, strip_note_markers, strip_page_markers, table_cell_breaks, yaml_str,
+    split_book_paged, strip_note_markers, strip_page_markers, table_cell_breaks, yaml_str, tidy_body,
+    single_title_only,
     to_plain, unescape_entities, unique_dir, unique_path,
 )
 from pdf2md_local.runner import (  # noqa: F401
@@ -335,7 +336,7 @@ def _convert_locked(a, pdf, cache, cache_dir, out, assets, total, sel, spec, bat
                  + (f"pages_failed: {failed}\n" if failed else "")
                  + "tags: [pdf_import]\n---\n\n")
         with open(out, "x", encoding="utf-8") as f:  # exclusive: never overwrite
-            body = front + md.strip() + "\n"
+            body = front + tidy_body(single_title_only(md)).strip() + "\n"
             f.write(to_plain(body, assets.name, os.path.relpath(pdf, out.parent)) if flavor == "plain" else body)
         written = [out]
         main_note = out

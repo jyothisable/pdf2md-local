@@ -50,7 +50,7 @@ llama.cpp: build it yourself. Details, other platforms, update, uninstall and tr
 [docs/install.md](docs/install.md).
 
 ```bash
-uv tool install git+https://github.com/jyothisable/pdf2md-local@0.9.0   # the pdf2md command (a fixed release)
+uv tool install git+https://github.com/jyothisable/pdf2md-local@0.9.1   # the pdf2md command (a fixed release)
 pdf2md setup       # once: worker environment, model, and a prebuilt llama.cpp (llama-server) if you have none
 pdf2md selftest    # converts a bundled 2-page sample and checks the result
 ```
@@ -99,7 +99,7 @@ newer. MOBI, AZW3 and FB2 are first turned into EPUB with [Calibre](https://cali
 ```bash
 pdf2md book.epub --split-chapters              # same options and output layout as for PDFs
 pdf2md kindle-book.azw3 -o out/                # needs Calibre's ebook-convert
-uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.9.0"   # bundles Pandoc (about 150 MB)
+uv tool install --force "pdf2md-local[ebook] @ git+https://github.com/jyothisable/pdf2md-local@0.9.1"   # bundles Pandoc (about 150 MB)
 ```
 
 - **Chapters come from the book's table of contents.** A half-title or Part entry that only wraps chapters opens its

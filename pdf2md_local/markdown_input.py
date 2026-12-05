@@ -20,7 +20,7 @@ import urllib.parse
 from pathlib import Path
 
 from pdf2md_local.latex import validate_document
-from pdf2md_local.notes import render_index, render_note, strip_page_markers, to_plain, unique_dir, unique_path, yaml_str
+from pdf2md_local.notes import render_index, render_note, strip_page_markers, to_plain, unique_dir, unique_path, yaml_str, tidy_body
 from pdf2md_local import ebook
 
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
@@ -292,7 +292,7 @@ def convert_markdown(a: argparse.Namespace, src: Path) -> None:
         head = (f"---\ntitle: {yaml_str(title)}\n" + keep + f"source_md: {yaml_str(src.name)}\n"
                 f"converter: pdf2md (markdown pass)\nconverted: {date}\nmath_warnings: {len(issues)}\n"
                 "tags: [md_import]\n---\n\n")
-        note = head + work[0]["body"].strip() + "\n"
+        note = head + tidy_body(work[0]["body"]).strip() + "\n"
         if plain:
             note = to_plain(plain_images(note, src.parent, out.parent, vault), "assets", os.path.relpath(src, out.parent))
         with open(out, "x", encoding="utf-8") as f:

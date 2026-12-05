@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1
+
+Fixes from inspecting a 49-book batch.
+
+- **Back matter without its own bookmark** (a bibliography, an index, an epilogue, lists of figures) is cut out of the last chapter or another back-matter note into its own `90+` note. In the last chapter a bibliography counts only when it is long, so a chapter's own short reference list stays.
+- **Books without usable bookmarks:** numbered chapter headings may skip a number (OCR lost it); chapters found by their sections or printed labels are merged with the numbered ones; a chapter without numbered sections between two found ones is found at its title; a bare `# 13` heading takes the title that follows; a title OCR left as plain text is used; front-matter headings (Acknowledgments, Preface) are never chapter titles.
+- **Part opener bookmarks** with no sections between chapters fold into the next chapter and cut at the Part title (their bookmark may point a page early).
+- **Links:** a citation inside brackets is no longer written as `[[[...]]` (the bracket is escaped); PDF links with an empty label or overlapping another link are skipped, so links are no longer nested.
+- Page markers in the middle of a line are removed; `OceanofPDF.com` watermarks and Taylor & Francis blank-page filler lines are dropped; a paper written as one note keeps a single H1.
+
 ## 0.9.0
 
 - **Markdown notes:** `pdf2md note.md` runs every finishing step without the conversion: chapter notes at the shallowest repeated heading level, contents note and navigation, front/back matter, callouts, cross-reference links, footnotes moved to the chapter that cites them, maths check. Links to headings (also `[[#Chapter#Section]]` paths and `[text](#anchor)`) and block ids are retargeted to the note that now holds them; maths and embeds are left exactly as written; the source note is never modified and its frontmatter is kept in the index. Plugin: **Split into chapter notes** on a Markdown note.

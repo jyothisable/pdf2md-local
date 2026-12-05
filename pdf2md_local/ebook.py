@@ -33,7 +33,7 @@ from xml.etree import ElementTree as ET
 from pdf2md_local.latex import normalize_math, validate_document
 from pdf2md_local.notes import (
     OUTLINE_CHAPTER, _shift_headings, _title_key, _outline_title, render_index, render_note, safe_name, split_book,
-    strip_page_markers, to_plain, unique_dir, unique_path, yaml_str,
+    strip_page_markers, to_plain, unique_dir, unique_path, yaml_str, tidy_body,
 )
 
 EPUB_SUFFIXES = {".epub"}
@@ -1122,7 +1122,7 @@ def _convert_epub(a, src, book, pandoc, tmp, flavor, plain, callouts_on, cross_o
                  + (f"author: {yaml_str(book.author)}\n" if book.author else "")
                  + f"source: {yaml_str(src.name)}\nconverted: {date}\nconverter: {' + '.join(engines)}\n"
                  f"math_warnings: {len(issues)}\ntags: [ebook_import]\n---\n\n")
-        text = front + body.strip() + "\n"
+        text = front + tidy_body(body).strip() + "\n"
         with open(out, "x", encoding="utf-8") as f:
             f.write(to_plain(text, assets.name, source_rel) if plain else text)
         written = [out]
